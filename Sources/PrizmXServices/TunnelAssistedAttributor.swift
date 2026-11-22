@@ -20,7 +20,7 @@ public final class TunnelAssistedAttributor: FlowAttributing, @unchecked Sendabl
 
     public convenience init(local: any FlowAttributing) {
         #if os(macOS)
-        self.init(local: local, fetch: { await TunnelXPCClient.shared.fetchProxyClients() })
+        self.init(local: local, fetch: { await VPNManager.shared.fetchProxyClients() })
         #else
         self.init(local: local, fetch: { nil })
         #endif

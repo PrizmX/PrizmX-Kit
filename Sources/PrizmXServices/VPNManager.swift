@@ -690,6 +690,59 @@ public final class VPNManager {
         return local
     }
 
+    /// Local clients of the app's mixed-port listeners, as the root tunnel
+    /// sees them. Tries XPC first when configured and falls back to
+    /// `sendProviderMessage(.fetchProxyClients)` if XPC is unreachable (e.g.
+    /// after an in-place system extension upgrade before reboot).
+    public func fetchProxyClients() async -> [LoopbackClient]? {
+        guard !isMock, status == .connected else { return nil }
+        #if os(macOS)
+        if configuration.metricsChannel == .xpc {
+            let now = ContinuousClock.now
+            let shouldTryXPC = xpcBackoffUntil.map { now >= $0 } ?? true
+            if shouldTryXPC {
+                if let clients = await TunnelXPCClient.shared.fetchProxyClients() {
+                    xpcBackoffUntil = nil
+                    return clients
+                }
+                xpcBackoffUntil = now + .seconds(15)
+            }
+        }
+        #endif
+        guard let session = tunnelManager?.connection as? NETunnelProviderSession else {
+            return nil
+        }
+        return await fetchProviderProxyClients(over: session)
+    }
+
+    private func fetchProviderProxyClients(
+        over session: NETunnelProviderSession,
+        timeout: Duration = .seconds(2)
+    ) async -> [LoopbackClient]? {
+        guard let payload = try? TunnelIPC.encode(.init(method: .fetchProxyClients)) else {
+            return nil
+        }
+        do {
+            let responseData: Data? = try await withCheckedThrowingContinuation { continuation in
+                let once = ReplyOnce(continuation)
+                do {
+                    try session.sendProviderMessage(payload) { @Sendable data in
+                        once.resume { data }
+                    }
+                } catch {
+                    once.resume { throw error }
+                }
+                Task {
+                    try? await Task.sleep(for: timeout)
+                    once.resume { throw VPNError.reloadFailed("proxyClients timed out") }
+                }
+            }
+            return try await Self.offMain { try TunnelIPC.proxyClients(from: responseData) }
+        } catch {
+            return nil
+        }
+    }
+
     /// Timeout-bounded `sendProviderMessage(.fetchMetrics)` so a stalled
     /// provider never hangs the 1s metrics loop.
     private func fetchProviderMetrics(

@@ -160,6 +160,9 @@ extension AppModel {
         if lower == "::1" || lower == "localhost" { return nil }
         if host == "127.0.0.1" || host.hasPrefix("127.") { return nil }
         if host.hasPrefix("198.18.") || host.hasPrefix("198.19.") { return nil }
+        // TUN IPv6 FakeIP ULA prefix (`FakeIPAllocator.network6`): local TUN
+        // traffic, never a remote LAN device.
+        if lower.hasPrefix("fd11:4514:1919:6472:") { return nil }
         return host
     }
 
