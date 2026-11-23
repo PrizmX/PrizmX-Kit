@@ -188,16 +188,30 @@ public final class NodeListViewModel {
         await ping(nodes: uniqueNodes)
     }
 
-    /// Delay test of `groupName`'s own nodes; nested groups and
+    /// Delay test of `groupName`'s nodes, expanding nested groups when present;
     /// DIRECT / REJECT are skipped.
     public func pingGroup(_ groupName: String) async {
-        guard let manager = profiles.nodeManager,
-              let group = manager.group(named: groupName)
-        else { return }
-        var seen: Set<String> = []
-        let nodes = group.nodeIDs.compactMap { id in
-            seen.insert(id).inserted ? manager.nodesByID[id] : nil
+        guard let manager = profiles.nodeManager else { return }
+        var seenNodes: Set<String> = []
+        var visitedGroups: Set<String> = []
+        var nodes: [OutboundNode] = []
+
+        func collect(group name: String) {
+            guard visitedGroups.insert(name).inserted,
+                  let group = manager.group(named: name)
+            else { return }
+            for id in group.nodeIDs {
+                if let node = manager.nodesByID[id] {
+                    if seenNodes.insert(id).inserted {
+                        nodes.append(node)
+                    }
+                } else if manager.groupsByName[id] != nil {
+                    collect(group: id)
+                }
+            }
         }
+
+        collect(group: groupName)
         await ping(nodes: nodes)
     }
 

@@ -104,3 +104,57 @@ func trafficLedgerSessionTotalsCountEverythingSinceItWasCreated() {
     #expect(session.downloadProxy == 450)
     #expect(session == ledger.totals(for: .day))
 }
+
+@MainActor
+@Test
+func trafficLedgerTracksDirectAndProxyTCPUDPAndDecodesLegacyTotals() throws {
+    let ledger = TrafficLedger(fileURL: nil)
+    let counter = TrafficCounter()
+    ledger.ingest(counter.snapshot())
+    counter.addBytes(up: 10, down: 90, route: FlowRoute([FlowRoute.direct]), transport: .tcp)
+    counter.addBytes(up: 5, down: 15, route: FlowRoute([FlowRoute.direct]), transport: .udp)
+    counter.addBytes(up: 20, down: 180, route: FlowRoute(["HK-01", "Proxies"]), transport: .tcp)
+    counter.addBytes(up: 8, down: 32, route: FlowRoute(["HK-01", "Proxies"]), transport: .udp)
+    counter.addBytes(up: 4, down: 60, route: FlowRoute(["US-01", "AI"]), transport: .tcp)
+    ledger.ingest(counter.snapshot())
+
+    for totals in [ledger.totals(for: .day), ledger.totals(for: .month), ledger.sessionTotals()] {
+        #expect(totals.uploadDirectTCP == 10)
+        #expect(totals.downloadDirectTCP == 90)
+        #expect(totals.uploadDirectUDP == 5)
+        #expect(totals.downloadDirectUDP == 15)
+        #expect(totals.uploadProxyTCP == 24)
+        #expect(totals.downloadProxyTCP == 240)
+        #expect(totals.uploadProxyUDP == 8)
+        #expect(totals.downloadProxyUDP == 32)
+        #expect(totals.directTotal == 120)
+        #expect(totals.proxyTotal == 304)
+    }
+
+    let policies = ledger.sessionPolicyTraffic()
+    #expect(policies.map(\.policy) == ["Proxies", "AI"])
+    #expect(policies[0].tcpUpload == 20)
+    #expect(policies[0].tcpDownload == 180)
+    #expect(policies[0].udpUpload == 8)
+    #expect(policies[0].udpDownload == 32)
+    #expect(policies[0].peakRates.tcpDownloadBytesPerSecond > 0)
+    #expect(policies[0].peakRates.udpDownloadBytesPerSecond > 0)
+    #expect(policies[1].tcpUpload == 4)
+    #expect(policies[1].tcpDownload == 60)
+    #expect(policies[1].udpUpload == 0)
+    #expect(policies[1].udpDownload == 0)
+    #expect(policies[1].peakRates.tcpDownloadBytesPerSecond > 0)
+    #expect(ledger.sessionTotalPeakRates().downloadBytesPerSecond > 0)
+    #expect(ledger.sessionTotalPeakRates().uploadBytesPerSecond > 0)
+    #expect(ledger.sessionDirectPeakRates().tcpDownloadBytesPerSecond > 0)
+    #expect(ledger.sessionDirectPeakRates().udpUploadBytesPerSecond > 0)
+
+    let legacyJSON = Data("""
+        {"uploadProxy":10,"uploadDirect":20,"downloadProxy":30,"downloadDirect":40}
+        """.utf8)
+    let decoded = try JSONDecoder().decode(TrafficTotals.self, from: legacyJSON)
+    #expect(decoded.uploadProxy == 10)
+    #expect(decoded.downloadDirect == 40)
+    #expect(decoded.uploadDirectTCP == 0)
+    #expect(decoded.downloadProxyUDP == 0)
+}

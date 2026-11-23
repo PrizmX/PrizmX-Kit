@@ -108,6 +108,10 @@ public final class TrafficLedger {
 
     private var days: [String: DayBucket]
     private var session = TrafficTotals()
+    private var sessionTotalPeaks = TotalPeakRates()
+    private var sessionDirectPeaks = TransportPeakRates()
+    private var sessionPolicies: [String: PolicySessionTraffic] = [:]
+    private var lastIngestAt: ContinuousClock.Instant?
     private var months: [String: TrafficTotals]
     /// Last cumulative snapshot used as the diff baseline.
     private var last: VPNMetrics
@@ -143,6 +147,27 @@ public final class TrafficLedger {
     /// Everything ingested since this ledger was created.
     public func sessionTotals() -> TrafficTotals {
         session
+    }
+
+    /// Peak overall download / upload rates observed since this ledger was created.
+    public func sessionTotalPeakRates() -> TotalPeakRates {
+        sessionTotalPeaks
+    }
+
+    /// Peak Direct TCP/UDP rates observed since this ledger was created.
+    public func sessionDirectPeakRates() -> TransportPeakRates {
+        sessionDirectPeaks
+    }
+
+    /// Triggered non-direct policy groups since this ledger was created,
+    /// sorted by total bytes descending.
+    public func sessionPolicyTraffic() -> [PolicySessionTraffic] {
+        sessionPolicies.values
+            .filter { $0.combined > 0 }
+            .sorted {
+                if $0.combined != $1.combined { return $0.combined > $1.combined }
+                return $0.policy.localizedStandardCompare($1.policy) == .orderedAscending
+            }
     }
 
     public func totals(for period: TrafficPeriod, now: Date = .now) -> TrafficTotals {
@@ -238,6 +263,13 @@ public final class TrafficLedger {
     }
 
     public func ingest(_ metrics: VPNMetrics) {
+        let nowInstant = ContinuousClock.now
+        let elapsedSeconds: Double? = lastIngestAt.map { prev in
+            let parts = (nowInstant - prev).components
+            let raw = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+            return max(raw, 0.1)
+        }
+        lastIngestAt = nowInstant
         // Tunnel restart resets every cumulative counter — rebase instead of
         // recording a negative delta.
         guard metrics.uplinkBytes >= last.uplinkBytes,
@@ -252,6 +284,22 @@ public final class TrafficLedger {
         let downloadDelta = metrics.downlinkBytes - last.downlinkBytes
         let directUpDelta = metrics.directUplinkBytes - last.directUplinkBytes
         let directDownDelta = metrics.directDownlinkBytes - last.directDownlinkBytes
+        let directTCPUpDelta = metrics.directTCPUplinkBytes >= last.directTCPUplinkBytes
+            ? metrics.directTCPUplinkBytes - last.directTCPUplinkBytes : 0
+        let directTCPDownDelta = metrics.directTCPDownlinkBytes >= last.directTCPDownlinkBytes
+            ? metrics.directTCPDownlinkBytes - last.directTCPDownlinkBytes : 0
+        let directUDPUpDelta = metrics.directUDPUplinkBytes >= last.directUDPUplinkBytes
+            ? metrics.directUDPUplinkBytes - last.directUDPUplinkBytes : 0
+        let directUDPDownDelta = metrics.directUDPDownlinkBytes >= last.directUDPDownlinkBytes
+            ? metrics.directUDPDownlinkBytes - last.directUDPDownlinkBytes : 0
+        let proxyTCPUpDelta = metrics.proxyTCPUplinkBytes >= last.proxyTCPUplinkBytes
+            ? metrics.proxyTCPUplinkBytes - last.proxyTCPUplinkBytes : 0
+        let proxyTCPDownDelta = metrics.proxyTCPDownlinkBytes >= last.proxyTCPDownlinkBytes
+            ? metrics.proxyTCPDownlinkBytes - last.proxyTCPDownlinkBytes : 0
+        let proxyUDPUpDelta = metrics.proxyUDPUplinkBytes >= last.proxyUDPUplinkBytes
+            ? metrics.proxyUDPUplinkBytes - last.proxyUDPUplinkBytes : 0
+        let proxyUDPDownDelta = metrics.proxyUDPDownlinkBytes >= last.proxyUDPDownlinkBytes
+            ? metrics.proxyUDPDownlinkBytes - last.proxyUDPDownlinkBytes : 0
         let policyDeltas = Self.diff(metrics.policyBytes, minus: last.policyBytes)
         let domainDeltas = Self.diff(metrics.domainBytes, minus: last.domainBytes)
         let appDeltas = Self.diff(metrics.appBytes, minus: last.appBytes)
@@ -261,6 +309,8 @@ public final class TrafficLedger {
         let domainUDPDeltas = Self.diffCount(metrics.domainUDPBytes, minus: last.domainUDPBytes)
         let policyTCPDeltas = Self.diffCount(metrics.policyTCPBytes, minus: last.policyTCPBytes)
         let policyUDPDeltas = Self.diffCount(metrics.policyUDPBytes, minus: last.policyUDPBytes)
+        let policyTCPTrafficDeltas = Self.diffByteCount(metrics.policyTCPTraffic, minus: last.policyTCPTraffic)
+        let policyUDPTrafficDeltas = Self.diffByteCount(metrics.policyUDPTraffic, minus: last.policyUDPTraffic)
         let exitDeltas = Self.diff(metrics.exitBytes, minus: last.exitBytes)
         let exitTCPDeltas = Self.diffCount(metrics.exitTCPBytes, minus: last.exitTCPBytes)
         let exitUDPDeltas = Self.diffCount(metrics.exitUDPBytes, minus: last.exitUDPBytes)
@@ -274,23 +324,91 @@ public final class TrafficLedger {
         var day = days[dayKey] ?? DayBucket()
         var month = months[monthKey] ?? TrafficTotals()
 
-        day.totals.uploadDirect &+= directUpDelta
-        day.totals.downloadDirect &+= directDownDelta
+        let proxyUpDelta = uploadDelta &- min(uploadDelta, directUpDelta)
+        let proxyDownDelta = downloadDelta &- min(downloadDelta, directDownDelta)
+        func applyTotals(_ target: inout TrafficTotals) {
+            target.uploadDirect &+= directUpDelta
+            target.downloadDirect &+= directDownDelta
+            target.uploadProxy &+= proxyUpDelta
+            target.downloadProxy &+= proxyDownDelta
+            target.uploadDirectTCP &+= directTCPUpDelta
+            target.downloadDirectTCP &+= directTCPDownDelta
+            target.uploadDirectUDP &+= directUDPUpDelta
+            target.downloadDirectUDP &+= directUDPDownDelta
+            target.uploadProxyTCP &+= proxyTCPUpDelta
+            target.downloadProxyTCP &+= proxyTCPDownDelta
+            target.uploadProxyUDP &+= proxyUDPUpDelta
+            target.downloadProxyUDP &+= proxyUDPDownDelta
+        }
         // Engine counters are not an atomic snapshot: a torn read can make
         // direct > total, which must not trap on UInt64 underflow.
-        day.totals.uploadProxy &+= uploadDelta &- min(uploadDelta, directUpDelta)
-        day.totals.downloadProxy &+= downloadDelta &- min(downloadDelta, directDownDelta)
-        month.uploadDirect &+= directUpDelta
-        month.downloadDirect &+= directDownDelta
-        month.uploadProxy &+= uploadDelta &- min(uploadDelta, directUpDelta)
-        month.downloadProxy &+= downloadDelta &- min(downloadDelta, directDownDelta)
-        session.uploadDirect &+= directUpDelta
-        session.downloadDirect &+= directDownDelta
-        session.uploadProxy &+= uploadDelta &- min(uploadDelta, directUpDelta)
-        session.downloadProxy &+= downloadDelta &- min(downloadDelta, directDownDelta)
+        applyTotals(&day.totals)
+        applyTotals(&month)
+        applyTotals(&session)
+
+        if let seconds = elapsedSeconds {
+            sessionTotalPeaks.downloadBytesPerSecond = max(
+                sessionTotalPeaks.downloadBytesPerSecond,
+                Double(downloadDelta) / seconds,
+                metrics.downloadBytesPerSecond
+            )
+            sessionTotalPeaks.uploadBytesPerSecond = max(
+                sessionTotalPeaks.uploadBytesPerSecond,
+                Double(uploadDelta) / seconds,
+                metrics.uploadBytesPerSecond
+            )
+            sessionDirectPeaks.tcpDownloadBytesPerSecond = max(
+                sessionDirectPeaks.tcpDownloadBytesPerSecond,
+                Double(directTCPDownDelta) / seconds
+            )
+            sessionDirectPeaks.tcpUploadBytesPerSecond = max(
+                sessionDirectPeaks.tcpUploadBytesPerSecond,
+                Double(directTCPUpDelta) / seconds
+            )
+            sessionDirectPeaks.udpDownloadBytesPerSecond = max(
+                sessionDirectPeaks.udpDownloadBytesPerSecond,
+                Double(directUDPDownDelta) / seconds
+            )
+            sessionDirectPeaks.udpUploadBytesPerSecond = max(
+                sessionDirectPeaks.udpUploadBytesPerSecond,
+                Double(directUDPUpDelta) / seconds
+            )
+        }
 
         for (policy, bytes) in policyDeltas {
             day.policy[policy, default: 0] &+= bytes
+        }
+        for (policy, count) in policyTCPTrafficDeltas {
+            var entry = sessionPolicies[policy] ?? PolicySessionTraffic(policy: policy)
+            entry.tcpUpload &+= count.up
+            entry.tcpDownload &+= count.down
+            if let seconds = elapsedSeconds {
+                entry.peakRates.tcpDownloadBytesPerSecond = max(
+                    entry.peakRates.tcpDownloadBytesPerSecond,
+                    Double(count.down) / seconds
+                )
+                entry.peakRates.tcpUploadBytesPerSecond = max(
+                    entry.peakRates.tcpUploadBytesPerSecond,
+                    Double(count.up) / seconds
+                )
+            }
+            sessionPolicies[policy] = entry
+        }
+        for (policy, count) in policyUDPTrafficDeltas {
+            var entry = sessionPolicies[policy] ?? PolicySessionTraffic(policy: policy)
+            entry.udpUpload &+= count.up
+            entry.udpDownload &+= count.down
+            if let seconds = elapsedSeconds {
+                entry.peakRates.udpDownloadBytesPerSecond = max(
+                    entry.peakRates.udpDownloadBytesPerSecond,
+                    Double(count.down) / seconds
+                )
+                entry.peakRates.udpUploadBytesPerSecond = max(
+                    entry.peakRates.udpUploadBytesPerSecond,
+                    Double(count.up) / seconds
+                )
+            }
+            sessionPolicies[policy] = entry
         }
         for (exit, bytes) in exitDeltas {
             day.exit[exit, default: 0] &+= bytes
@@ -345,6 +463,23 @@ public final class TrafficLedger {
         for (key, bytes) in deltas {
             target[key, default: 0] &+= bytes
         }
+    }
+
+    private static func diffByteCount(
+        _ current: [String: TrafficByteCount],
+        minus previous: [String: TrafficByteCount]
+    ) -> [String: TrafficByteCount] {
+        var deltas: [String: TrafficByteCount] = [:]
+        for (key, count) in current {
+            let before = previous[key] ?? TrafficByteCount()
+            guard count.up >= before.up, count.down >= before.down else { continue }
+            let up = count.up - before.up
+            let down = count.down - before.down
+            if up > 0 || down > 0 {
+                deltas[key] = TrafficByteCount(up: up, down: down)
+            }
+        }
+        return deltas
     }
 
     private static func diff(
@@ -479,7 +614,15 @@ extension TrafficLedger {
             uploadProxy: 98_000_000,
             uploadDirect: 32_000_000,
             downloadProxy: 551_000_000,
-            downloadDirect: 178_000_000
+            downloadDirect: 178_000_000,
+            uploadDirectTCP: 25_000_000,
+            downloadDirectTCP: 146_000_000,
+            uploadDirectUDP: 7_000_000,
+            downloadDirectUDP: 32_000_000,
+            uploadProxyTCP: 82_000_000,
+            downloadProxyTCP: 472_000_000,
+            uploadProxyUDP: 16_000_000,
+            downloadProxyUDP: 79_000_000
         )
         bucket.policy = ["Proxies": 512_000_000, "direct": 97_000_000, "AI": 64_000_000]
         bucket.domain = [
@@ -498,6 +641,45 @@ extension TrafficLedger {
         }
         ledger.days[dayKey] = bucket
         ledger.months[monthKey] = bucket.totals
+        ledger.session = bucket.totals
+        ledger.sessionTotalPeaks = TotalPeakRates(
+            downloadBytesPerSecond: 42_700_000,
+            uploadBytesPerSecond: 5_900_000
+        )
+        ledger.sessionDirectPeaks = TransportPeakRates(
+            tcpDownloadBytesPerSecond: 14_200_000,
+            tcpUploadBytesPerSecond: 1_800_000,
+            udpDownloadBytesPerSecond: 3_600_000,
+            udpUploadBytesPerSecond: 420_000
+        )
+        ledger.sessionPolicies = [
+            "Proxies": PolicySessionTraffic(
+                policy: "Proxies",
+                tcpUpload: 64_000_000,
+                tcpDownload: 392_000_000,
+                udpUpload: 12_000_000,
+                udpDownload: 61_000_000,
+                peakRates: TransportPeakRates(
+                    tcpDownloadBytesPerSecond: 28_500_000,
+                    tcpUploadBytesPerSecond: 4_100_000,
+                    udpDownloadBytesPerSecond: 6_400_000,
+                    udpUploadBytesPerSecond: 910_000
+                )
+            ),
+            "AI": PolicySessionTraffic(
+                policy: "AI",
+                tcpUpload: 18_000_000,
+                tcpDownload: 80_000_000,
+                udpUpload: 4_000_000,
+                udpDownload: 18_000_000,
+                peakRates: TransportPeakRates(
+                    tcpDownloadBytesPerSecond: 5_200_000,
+                    tcpUploadBytesPerSecond: 640_000,
+                    udpDownloadBytesPerSecond: 1_100_000,
+                    udpUploadBytesPerSecond: 210_000
+                )
+            )
+        ]
         return ledger
     }
 }
