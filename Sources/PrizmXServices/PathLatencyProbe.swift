@@ -36,16 +36,33 @@ public struct PathLatencyProbe: Sendable {
     }
 
     public func measureDNS() async -> Double? {
-        let servers = PhysicalDNSSnapshot.capture()
-        guard let ip = servers.first,
-              let endpoint = NameserverEndpoint.udp(ip: ip),
-              let transport = try? NameserverFactory.make(endpoint)
-        else { return nil }
-        let start = ContinuousClock.now
-        do {
-            _ = try await transport.query(Self.dnsProbeDomain)
-            return Self.milliseconds(from: start)
-        } catch {
+        var seen = Set<String>()
+        let candidates = (PhysicalDNSSnapshot.capture() + ["223.5.5.5", "1.1.1.1"]).filter {
+            seen.insert($0).inserted
+        }
+        let probes = Array(candidates.prefix(3))
+        guard !probes.isEmpty else { return nil }
+        return await withTaskGroup(of: Double?.self) { group in
+            for ip in probes {
+                group.addTask {
+                    guard let endpoint = NameserverEndpoint.udp(ip: ip),
+                          let transport = try? NameserverFactory.make(endpoint)
+                    else { return nil }
+                    let start = ContinuousClock.now
+                    do {
+                        _ = try await transport.query(Self.dnsProbeDomain)
+                        return Self.milliseconds(from: start)
+                    } catch {
+                        return nil
+                    }
+                }
+            }
+            for await sample in group {
+                if let sample {
+                    group.cancelAll()
+                    return sample
+                }
+            }
             return nil
         }
     }

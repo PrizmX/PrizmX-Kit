@@ -16,6 +16,8 @@ public final class DashboardViewModel {
 
     @ObservationIgnored
     private var history: SpeedHistoryBuffer
+    @ObservationIgnored
+    private var lastSyncedSampleTimestamp: Date?
     private static let sampleInterval = VPNManager.metricsPollInterval / .seconds(1)
     @ObservationIgnored
     nonisolated(unsafe) private var historyTask: Task<Void, Never>?
@@ -39,20 +41,30 @@ public final class DashboardViewModel {
 
     private func syncHistory(from metrics: VPNMetrics) {
         if !metrics.rateHistory.isEmpty {
-            let points = metrics.rateHistory.enumerated().map { idx, sample in
-                SpeedPoint(
-                    id: idx,
-                    timestamp: sample.timestamp,
+            let newSamples: [RateSample]
+            if let last = lastSyncedSampleTimestamp {
+                newSamples = metrics.rateHistory.filter { $0.timestamp > last }
+            } else {
+                newSamples = metrics.rateHistory
+            }
+            for sample in newSamples {
+                history.append(
                     uploadBytesPerSecond: sample.uploadBytesPerSecond,
-                    downloadBytesPerSecond: sample.downloadBytesPerSecond
+                    downloadBytesPerSecond: sample.downloadBytesPerSecond,
+                    at: sample.timestamp
                 )
             }
-            history = SpeedHistoryBuffer(capacity: history.capacity, points: points)
+            if let newest = newSamples.last?.timestamp {
+                lastSyncedSampleTimestamp = newest
+            }
         } else {
+            let now = Date()
             history.append(
                 uploadBytesPerSecond: vpn.uploadBytesPerSecond,
-                downloadBytesPerSecond: vpn.downloadBytesPerSecond
+                downloadBytesPerSecond: vpn.downloadBytesPerSecond,
+                at: now
             )
+            lastSyncedSampleTimestamp = now
         }
         if publishesSpeedHistory {
             speedHistory = paddedHistory
@@ -160,7 +172,9 @@ public final class DashboardViewModel {
         historyTask.cancel()
         self.historyTask = nil
         // Close the chart on zero instead of freezing at the last rate.
-        history.append(uploadBytesPerSecond: 0, downloadBytesPerSecond: 0)
+        let now = Date()
+        history.append(uploadBytesPerSecond: 0, downloadBytesPerSecond: 0, at: now)
+        lastSyncedSampleTimestamp = now
         if publishesSpeedHistory {
             speedHistory = paddedHistory
         }

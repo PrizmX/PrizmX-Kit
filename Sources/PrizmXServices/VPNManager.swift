@@ -59,7 +59,23 @@ public final class VPNManager {
 
     public private(set) var status: VPNStatus = .invalid
     /// Persisted preference for NEVPNManager On-Demand auto-reconnect.
-    public private(set) var alwaysOnEnabled: Bool = UserDefaults.standard.bool(forKey: "prizmx.vpn.alwaysOn")
+    public private(set) var alwaysOnEnabled: Bool = {
+        let key = "prizmx.vpn.alwaysOn"
+        if let stored = UserDefaults.standard.object(forKey: key) as? Bool {
+            return stored
+        }
+        #if os(iOS)
+        return true
+        #else
+        return false
+        #endif
+    }()
+    /// Optional custom `NEOnDemandRule` list supplied by the host app.
+    /// When `nil`, falls back to the simple `alwaysOnEnabled` connect-all rule.
+    public private(set) var customOnDemandRules: [NEOnDemandRule]?
+    /// When `true`, `customOnDemandRules` remain armed even while disconnected
+    /// (for domain-triggered auto-connect with `.ignore` fallback).
+    public private(set) var keepCustomOnDemandWhileDisconnected = false
     /// System-tracked start date of the active tunnel session.
     public var connectedDate: Date? {
         isMock ? nil : tunnelManager?.connection.connectedDate
@@ -207,21 +223,46 @@ public final class VPNManager {
     public func setAlwaysOn(_ enabled: Bool) async {
         alwaysOnEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "prizmx.vpn.alwaysOn")
+        await syncOnDemandPreferences(connected: status.isConnectedOrTransitioningOn)
+    }
+
+    /// Installs or clears host-supplied custom On-Demand rules.
+    /// Pass `nil` to revert to `alwaysOnEnabled`.
+    public func setCustomOnDemandRules(
+        _ rules: [NEOnDemandRule]?,
+        activeWhileDisconnected: Bool = false
+    ) async {
+        customOnDemandRules = rules
+        keepCustomOnDemandWhileDisconnected = (rules?.isEmpty == false) && activeWhileDisconnected
+        await syncOnDemandPreferences(connected: status.isConnectedOrTransitioningOn)
+    }
+
+    private func syncOnDemandPreferences(connected: Bool) async {
         guard !isMock else { return }
         if tunnelManager == nil { await loadManager() }
         guard let manager = tunnelManager, manager.protocolConfiguration != nil else { return }
         do {
             try await manager.loadFromPreferences()
-            Self.applyOnDemand(enabled && status.isConnectedOrTransitioningOn, to: manager)
+            applyConfiguredOnDemand(connected: connected, to: manager)
             try await manager.saveToPreferences()
             tunnelManager = manager
         } catch {
-            TunnelLog.write(.warn, "always-on update failed: \(error.localizedDescription)")
+            TunnelLog.write(.warn, "on-demand update failed: \(error.localizedDescription)")
         }
     }
 
-    private static func applyOnDemand(_ active: Bool, to manager: NETunnelProviderManager) {
-        if active {
+    private func applyConfiguredOnDemand(connected: Bool, to manager: NETunnelProviderManager) {
+        if let custom = customOnDemandRules {
+            if !custom.isEmpty, connected || keepCustomOnDemandWhileDisconnected {
+                manager.onDemandRules = custom
+                manager.isOnDemandEnabled = true
+            } else {
+                manager.isOnDemandEnabled = false
+                manager.onDemandRules = nil
+            }
+            return
+        }
+        if connected && alwaysOnEnabled {
             let rule = NEOnDemandRuleConnect()
             rule.interfaceTypeMatch = .any
             manager.onDemandRules = [rule]
@@ -482,7 +523,7 @@ public final class VPNManager {
                 try await manager.loadFromPreferences()
             }
             manager.isEnabled = true
-            Self.applyOnDemand(alwaysOnEnabled, to: manager)
+            applyConfiguredOnDemand(connected: true, to: manager)
             try await manager.saveToPreferences()
             let session = try await Self.reloadSession(
                 matching: configuration.providerBundleIdentifier
@@ -546,7 +587,7 @@ public final class VPNManager {
         reconnectAttempts = 0
         if !isMock {
             if let manager = tunnelManager, manager.isOnDemandEnabled {
-                Self.applyOnDemand(false, to: manager)
+                applyConfiguredOnDemand(connected: false, to: manager)
                 Task { @MainActor [weak self] in
                     guard let current = self?.tunnelManager else { return }
                     try? await current.saveToPreferences()
@@ -819,6 +860,58 @@ public final class VPNManager {
         guard let session = tunnelManager?.connection as? NETunnelProviderSession else { return }
         guard let payload = try? TunnelIPC.encode(TunnelIPC.Request(method: .clearFlows)) else { return }
         try? session.sendProviderMessage(payload) { _ in }
+    }
+
+    /// Fetches the tunnel's live DNS cache entries when connected.
+    public func fetchDNSCache() async -> [DNSCacheEntry] {
+        if isMock {
+            let now = Date()
+            return [
+                DNSCacheEntry(
+                    domain: "api.github.com",
+                    addresses: ["140.82.114.6"],
+                    recordType: "A",
+                    role: "direct",
+                    source: "https://dns.alidns.com/dns-query",
+                    cachedAt: now.addingTimeInterval(-12),
+                    latencyMs: 38,
+                    expiresAt: now.addingTimeInterval(228)
+                ),
+                DNSCacheEntry(
+                    domain: "hk-01.example.com",
+                    addresses: ["203.0.113.10", "203.0.113.11"],
+                    recordType: "A",
+                    role: "proxy-server",
+                    source: "223.5.5.5:53",
+                    cachedAt: now.addingTimeInterval(-45),
+                    latencyMs: 19,
+                    expiresAt: now.addingTimeInterval(195)
+                ),
+                DNSCacheEntry(
+                    domain: "jp-01.example.com",
+                    addresses: ["198.51.100.24"],
+                    recordType: "A",
+                    role: "pinned",
+                    source: "App DNS Pin",
+                    cachedAt: nil,
+                    latencyMs: nil,
+                    expiresAt: nil
+                ),
+            ]
+        }
+        guard status == .connected else { return [] }
+        guard let session = tunnelManager?.connection as? NETunnelProviderSession else { return [] }
+        guard let payload = try? TunnelIPC.encode(.init(method: .fetchDNSCache)) else { return [] }
+        return await withCheckedContinuation { continuation in
+            do {
+                try session.sendProviderMessage(payload) { data in
+                    let entries = (try? TunnelIPC.dnsCache(from: data)) ?? []
+                    continuation.resume(returning: entries)
+                }
+            } catch {
+                continuation.resume(returning: [])
+            }
+        }
     }
 
     public func notifyCaptureMode(fakeIP: Bool, systemProxy: Bool, allowLAN: Bool = false) async {
