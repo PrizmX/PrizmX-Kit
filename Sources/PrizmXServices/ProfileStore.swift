@@ -75,6 +75,8 @@ public final class ProfileStore {
     }
     /// Group names from the profile body, before overlay overrides.
     public private(set) var profileGroupNames: Set<String> = []
+    /// Node IDs from the profile body, before overlay overrides.
+    public private(set) var profileNodeIDs: Set<String> = []
     /// Persisted group → member choices. Tracked so Policies repaints on change.
     public private(set) var policySelections: [String: String]
     public private(set) var lastError: String?
@@ -253,6 +255,110 @@ public final class ProfileStore {
         }
     }
 
+    /// Minimal Clash YAML used when a user adds manual nodes before importing
+    /// any profile or subscription.
+    nonisolated public static let defaultLocalProfileConfig = """
+    proxies: []
+    proxy-groups:
+      - name: Proxy
+        type: select
+        proxies:
+          - DIRECT
+    rules:
+      - MATCH,Proxy
+    """
+
+    /// Ensures there is an active profile to attach local overlay nodes to.
+    /// Creates and activates a minimal `"My Nodes"` profile when none exists.
+    @discardableResult
+    public func ensureActiveProfileForLocalNodes(name: String = "My Nodes") throws -> UUID {
+        if let activeProfileID { return activeProfileID }
+        let profile = ProxyProfile(
+            name: name,
+            format: .clash,
+            rawConfig: Self.defaultLocalProfileConfig
+        )
+        try upsert(profile, makeActive: true)
+        return profile.id
+    }
+
+    /// Default policy group names to attach newly added manual nodes to.
+    public var defaultTargetGroupNames: [String] {
+        guard let groups = nodeManager?.groups, !groups.isEmpty else {
+            return ["Proxy"]
+        }
+        if let select = groups.first(where: { $0.mode == .select }) {
+            return [select.name]
+        }
+        return [groups[0].name]
+    }
+
+    /// Validates and saves one or more local overlay nodes on the active
+    /// profile (creating a minimal local profile first if none is active).
+    @discardableResult
+    public func upsertOverlayNodes(
+        _ incoming: [OverlayNode],
+        attachDefaultGroupIfEmpty: Bool = true
+    ) throws -> [OverlayNode] {
+        guard !incoming.isEmpty else { return [] }
+        let profileID = try ensureActiveProfileForLocalNodes()
+        var next = overlay
+        let fallbackGroups = attachDefaultGroupIfEmpty ? defaultTargetGroupNames : []
+        var usedNames = Set(profileNodeIDs)
+            .union(next.nodes.map(\.name))
+            .union(["DIRECT", "REJECT", "REJECT-DROP"])
+        var saved: [OverlayNode] = []
+
+        for rawNode in incoming {
+            var node = rawNode
+            if node.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                node.name = "\(node.server):\(node.port)"
+            }
+            if node.groupNames.isEmpty, !fallbackGroups.isEmpty {
+                node.groupNames = fallbackGroups
+            }
+
+            if let existingIndex = next.nodes.firstIndex(where: { $0.id == node.id }) {
+                let previousName = next.nodes[existingIndex].name
+                usedNames.remove(previousName)
+                if node.name != previousName, usedNames.contains(node.name) {
+                    node.name = Self.uniqueNodeName(node.name, existing: usedNames)
+                }
+                _ = try node.compile()
+                usedNames.insert(node.name)
+                next.nodes[existingIndex] = node
+            } else {
+                if usedNames.contains(node.name) {
+                    node.name = Self.uniqueNodeName(node.name, existing: usedNames)
+                }
+                _ = try node.compile()
+                usedNames.insert(node.name)
+                next.nodes.append(node)
+            }
+            saved.append(node)
+        }
+
+        try saveOverlay(next, for: profileID)
+        return saved
+    }
+
+    /// Removes a local overlay node from the active profile.
+    public func removeOverlayNode(id: UUID) throws {
+        var next = overlay
+        let before = next.nodes.count
+        next.nodes.removeAll { $0.id == id }
+        guard next.nodes.count != before else { return }
+        try saveOverlay(next)
+    }
+
+    private static func uniqueNodeName(_ base: String, existing: Set<String>) -> String {
+        var suffix = 2
+        while existing.contains("\(base) \(suffix)") {
+            suffix += 1
+        }
+        return "\(base) \(suffix)"
+    }
+
     /// Largest subscription body accepted; anything bigger is not a profile.
     nonisolated public static let maxSubscriptionBytes = 10 * 1024 * 1024
 
@@ -421,6 +527,7 @@ public final class ProfileStore {
             rules = []
             overlay = .empty
             profileGroupNames = []
+            profileNodeIDs = []
             warnings = []
             return
         }
@@ -428,6 +535,7 @@ public final class ProfileStore {
         do {
             let body = try ConfigAdapter.parseWithWarnings(rawString: active.rawConfig)
             profileGroupNames = Set(body.nodeManager.groupsByName.keys)
+            profileNodeIDs = Set(body.nodeManager.nodesByID.keys)
             let parsed = try effectiveOverlay.apply(to: body.tuple)
             rules = parsed.0.rules
             parsed.1.applySelections(PolicySelectionStore.load())
@@ -438,6 +546,7 @@ public final class ProfileStore {
             nodeManager = nil
             rules = []
             profileGroupNames = []
+            profileNodeIDs = []
             warnings = []
             lastError = error.localizedDescription
         }
