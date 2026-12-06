@@ -8,9 +8,16 @@ import SwiftUI
 struct NativeSidebarList: NSViewRepresentable {
     @Binding var selection: SidebarItem
     var showsApps: Bool = true
+    var extraSections: [MacHostSidebarSection] = []
+    var usesAccentIcons: Bool = false
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(selection: $selection, showsApps: showsApps)
+        Coordinator(
+            selection: $selection,
+            showsApps: showsApps,
+            extraSections: extraSections,
+            usesAccentIcons: usesAccentIcons
+        )
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -69,10 +76,12 @@ struct NativeSidebarList: NSViewRepresentable {
         var isActive = true
 
         let root: [Node]
+        let usesAccentIcons: Bool
 
-        init(selection: Binding<SidebarItem>, showsApps: Bool) {
+        init(selection: Binding<SidebarItem>, showsApps: Bool, extraSections: [MacHostSidebarSection], usesAccentIcons: Bool) {
             self.selection = selection
-            self.root = Node.makeTree(showsApps: showsApps)
+            self.usesAccentIcons = usesAccentIcons
+            self.root = Node.makeTree(showsApps: showsApps, extraSections: extraSections)
         }
 
         func applySelection(_ item: SidebarItem, force: Bool) {
@@ -141,15 +150,17 @@ struct NativeSidebarList: NSViewRepresentable {
             let cell = outlineView.makeView(
                 withIdentifier: NSUserInterfaceItemIdentifier("item"),
                 owner: nil
-            ) as? NSTableCellView ?? makeItemCell()
+            ) as? SidebarItemCellView ?? makeItemCell()
             guard let item = node.item else { return cell }
-            cell.textField?.stringValue = item.title
+            cell.textField?.stringValue = node.title
             cell.textField?.textColor = item.isEnabled ? .labelColor : .secondaryLabelColor
             cell.imageView?.image = NSImage(
-                systemSymbolName: item.systemImage,
-                accessibilityDescription: item.title
+                systemSymbolName: node.systemImage ?? item.systemImage,
+                accessibilityDescription: node.title
             )
-            cell.imageView?.contentTintColor = item.isEnabled ? .secondaryLabelColor : .tertiaryLabelColor
+            cell.usesAccentIcon = usesAccentIcons
+            cell.isItemEnabled = item.isEnabled
+            cell.updateIconTint()
             return cell
         }
 
@@ -162,8 +173,8 @@ struct NativeSidebarList: NSViewRepresentable {
             }
         }
 
-        private func makeItemCell() -> NSTableCellView {
-            let cell = NSTableCellView()
+        private func makeItemCell() -> SidebarItemCellView {
+            let cell = SidebarItemCellView()
             cell.identifier = NSUserInterfaceItemIdentifier("item")
             let image = NSImageView()
             image.translatesAutoresizingMaskIntoConstraints = false
@@ -208,23 +219,28 @@ struct NativeSidebarList: NSViewRepresentable {
 
     final class Node: NSObject {
         let title: String
+        let systemImage: String?
         let item: SidebarItem?
         let children: [Node]
         var isGroup: Bool { item == nil }
 
-        init(title: String, item: SidebarItem?, children: [Node] = []) {
+        init(title: String, systemImage: String? = nil, item: SidebarItem?, children: [Node] = []) {
             self.title = title
+            self.systemImage = systemImage
             self.item = item
             self.children = children
         }
 
-        static func makeTree(showsApps: Bool) -> [Node] {
+        static func makeTree(showsApps: Bool, extraSections: [MacHostSidebarSection]) -> [Node] {
             var sources: [Node] = []
             if showsApps {
                 sources.append(Node(title: SidebarItem.apps.title, item: .apps))
+            } else {
+                sources.append(Node(title: SidebarItem.hosts.title, item: .hosts))
             }
             sources.append(Node(title: SidebarItem.lan.title, item: .lan))
-            return [
+
+            var tree: [Node] = [
                 Node(title: SidebarItem.home.title, item: .home),
                 Node(title: "SOURCES", item: nil, children: sources),
                 Node(title: "ROUTING", item: nil, children: [
@@ -232,6 +248,19 @@ struct NativeSidebarList: NSViewRepresentable {
                     Node(title: SidebarItem.policies.title, item: .policies),
                     Node(title: SidebarItem.rules.title, item: .rules)
                 ]),
+            ]
+            for section in extraSections where !section.items.isEmpty {
+                tree.append(
+                    Node(
+                        title: section.title,
+                        item: nil,
+                        children: section.items.map { entry in
+                            Node(title: entry.title, systemImage: entry.systemImage, item: .plugin(entry.id))
+                        }
+                    )
+                )
+            }
+            tree.append(contentsOf: [
                 Node(title: "ADVANCED", item: nil, children: [
                     Node(title: SidebarItem.module.title, item: .module),
                     Node(title: SidebarItem.scripts.title, item: .scripts)
@@ -240,7 +269,28 @@ struct NativeSidebarList: NSViewRepresentable {
                     Node(title: SidebarItem.settings.title, item: .settings),
                     Node(title: SidebarItem.events.title, item: .events)
                 ])
-            ]
+            ])
+            return tree
+        }
+    }
+}
+
+private final class SidebarItemCellView: NSTableCellView {
+    var usesAccentIcon = false
+    var isItemEnabled = true
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { updateIconTint() }
+    }
+
+    func updateIconTint() {
+        guard let imageView else { return }
+        if !isItemEnabled {
+            imageView.contentTintColor = .tertiaryLabelColor
+        } else if usesAccentIcon {
+            imageView.contentTintColor = (backgroundStyle == .emphasized) ? .white : .controlAccentColor
+        } else {
+            imageView.contentTintColor = .secondaryLabelColor
         }
     }
 }

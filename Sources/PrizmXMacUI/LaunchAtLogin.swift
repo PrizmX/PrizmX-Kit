@@ -21,17 +21,23 @@ enum LaunchAtLogin {
     }
 }
 
-struct LaunchAtLoginToggle: View {
+public struct LaunchAtLoginToggle: View {
     @State private var status: SMAppService.Status = .notRegistered
     @State private var errorMessage: String?
 
-    var body: some View {
+    public init() {}
+
+    public var body: some View {
         Toggle(isOn: Binding(
             get: { status == .enabled || status == .requiresApproval },
             set: setEnabled
         )) {
-            Text("Open at Login")
-            Text(subtitle)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Open at Login")
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

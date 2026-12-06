@@ -116,7 +116,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             button.image = asset
         }
 
-        let title = "PrizmX, \(appModel.menuBarSessionState.title)"
+        let title = "PrizmX, \(appModel.menuBarSessionState.title(supportsSystemProxy: appModel.capabilities.supportsSystemProxy))"
         if lastAccessibilityTitle != title {
             lastAccessibilityTitle = title
             button.setAccessibilityLabel(title)

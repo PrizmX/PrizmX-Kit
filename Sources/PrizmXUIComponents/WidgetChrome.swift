@@ -40,10 +40,109 @@ private struct WidgetUnitKey: EnvironmentKey {
     static let defaultValue: CGFloat = 160
 }
 
+#if canImport(AppKit)
+/// Neutral stylist hook allowing a custom `PrizmXSurfaceTheme` to customize
+/// AppKit `NSTableView` row backdrops and selection without coupling `PrizmX-Kit`
+/// to any specific visual theme.
+@MainActor
+public protocol PrizmXNativeTableStylist: AnyObject {
+    func attach(to tableView: NSTableView)
+    func detach()
+    func scheduleRefresh()
+    func makeRowView(for tableView: NSTableView) -> NSTableRowView
+    func configure(rowView: NSTableRowView, row: Int)
+}
+#endif
+
+/// Neutral visual theme injection point for host apps.
+/// Default `.standard` renders pure native system chrome.
+/// Host apps may supply custom surface, backdrop, and table stylists.
+public struct PrizmXSurfaceTheme: @unchecked Sendable {
+    public var cardCornerRadius: CGFloat
+    public var headerRowHeight: CGFloat
+    public var usesTransparentTables: Bool
+    public var usesAccentSidebarIcons: Bool
+    public var cardSurface: (@MainActor (AnyView, CGFloat, Bool) -> AnyView)?
+    public var headerIcon: (@MainActor (String, String) -> AnyView)?
+    public var windowBackdrop: (@MainActor (Bool) -> AnyView)?
+    public var logSurface: (@MainActor (AnyView) -> AnyView)?
+    public var sheetBackdrop: (@MainActor () -> AnyView)?
+    public var floatingCountBadge: (@MainActor (String) -> AnyView)?
+    #if canImport(AppKit)
+    public var nativeTableStylistFactory: (@MainActor () -> any PrizmXNativeTableStylist)?
+    public var swiftUITableBackgroundBridge: (@MainActor () -> AnyView)?
+    #endif
+
+    #if canImport(AppKit)
+    public init(
+        cardCornerRadius: CGFloat = WidgetChrome.cornerRadius,
+        headerRowHeight: CGFloat = WidgetTypography.headerRowHeight,
+        usesTransparentTables: Bool = false,
+        usesAccentSidebarIcons: Bool = false,
+        cardSurface: (@MainActor (AnyView, CGFloat, Bool) -> AnyView)? = nil,
+        headerIcon: (@MainActor (String, String) -> AnyView)? = nil,
+        windowBackdrop: (@MainActor (Bool) -> AnyView)? = nil,
+        logSurface: (@MainActor (AnyView) -> AnyView)? = nil,
+        sheetBackdrop: (@MainActor () -> AnyView)? = nil,
+        floatingCountBadge: (@MainActor (String) -> AnyView)? = nil,
+        nativeTableStylistFactory: (@MainActor () -> any PrizmXNativeTableStylist)? = nil,
+        swiftUITableBackgroundBridge: (@MainActor () -> AnyView)? = nil
+    ) {
+        self.cardCornerRadius = cardCornerRadius
+        self.headerRowHeight = headerRowHeight
+        self.usesTransparentTables = usesTransparentTables
+        self.usesAccentSidebarIcons = usesAccentSidebarIcons
+        self.cardSurface = cardSurface
+        self.headerIcon = headerIcon
+        self.windowBackdrop = windowBackdrop
+        self.logSurface = logSurface
+        self.sheetBackdrop = sheetBackdrop
+        self.floatingCountBadge = floatingCountBadge
+        self.nativeTableStylistFactory = nativeTableStylistFactory
+        self.swiftUITableBackgroundBridge = swiftUITableBackgroundBridge
+    }
+    #else
+    public init(
+        cardCornerRadius: CGFloat = WidgetChrome.cornerRadius,
+        headerRowHeight: CGFloat = WidgetTypography.headerRowHeight,
+        usesTransparentTables: Bool = false,
+        usesAccentSidebarIcons: Bool = false,
+        cardSurface: (@MainActor (AnyView, CGFloat, Bool) -> AnyView)? = nil,
+        headerIcon: (@MainActor (String, String) -> AnyView)? = nil,
+        windowBackdrop: (@MainActor (Bool) -> AnyView)? = nil,
+        logSurface: (@MainActor (AnyView) -> AnyView)? = nil,
+        sheetBackdrop: (@MainActor () -> AnyView)? = nil,
+        floatingCountBadge: (@MainActor (String) -> AnyView)? = nil
+    ) {
+        self.cardCornerRadius = cardCornerRadius
+        self.headerRowHeight = headerRowHeight
+        self.usesTransparentTables = usesTransparentTables
+        self.usesAccentSidebarIcons = usesAccentSidebarIcons
+        self.cardSurface = cardSurface
+        self.headerIcon = headerIcon
+        self.windowBackdrop = windowBackdrop
+        self.logSurface = logSurface
+        self.sheetBackdrop = sheetBackdrop
+        self.floatingCountBadge = floatingCountBadge
+    }
+    #endif
+
+    public static let standard = PrizmXSurfaceTheme()
+}
+
+private struct PrizmXSurfaceThemeKey: EnvironmentKey {
+    static let defaultValue: PrizmXSurfaceTheme = .standard
+}
+
 extension EnvironmentValues {
     public var widgetUnit: CGFloat {
         get { self[WidgetUnitKey.self] }
         set { self[WidgetUnitKey.self] = newValue }
+    }
+
+    public var prizmxSurfaceTheme: PrizmXSurfaceTheme {
+        get { self[PrizmXSurfaceThemeKey.self] }
+        set { self[PrizmXSurfaceThemeKey.self] = newValue }
     }
 }
 
@@ -52,8 +151,18 @@ extension EnvironmentValues {
 public enum WidgetGrid {
     public static let columns = 4
     public static let spacing: CGFloat = 16
+    public static let horizontalMargin: CGFloat = 22
     public static let minUnit: CGFloat = 140
-    public static let maxUnit: CGFloat = 180
+    /// 4 × 197 + 3 × 16 = 836pt (+ 44pt margins = 880pt), matching detail card panes.
+    public static let maxUnit: CGFloat = 197
+
+    public static var minDetailWidth: CGFloat {
+        boardWidth(unit: minUnit) + horizontalMargin * 2
+    }
+
+    public static var maxDetailWidth: CGFloat {
+        boardWidth(unit: maxUnit) + horizontalMargin * 2
+    }
 
     /// Cell edge length for a 4-column board. Clamped so cards neither wrap nor stretch empty.
     public static func unit(for contentWidth: CGFloat) -> CGFloat {
@@ -123,7 +232,7 @@ public enum WidgetChrome {
         ink(dark: (0.95, 0.50, 0.74), light: (0.76, 0.18, 0.52))
     }
 
-    private static func ink(
+    public static func adaptiveInk(
         dark: (CGFloat, CGFloat, CGFloat),
         light: (CGFloat, CGFloat, CGFloat)
     ) -> Color {
@@ -140,16 +249,23 @@ public enum WidgetChrome {
         #endif
     }
 
+    private static func ink(
+        dark: (CGFloat, CGFloat, CGFloat),
+        light: (CGFloat, CGFloat, CGFloat)
+    ) -> Color {
+        adaptiveInk(dark: dark, light: light)
+    }
+
     #if os(macOS)
     /// Resolves a dark/light pair against the window appearance.
-    private static func adaptive(dark: NSColor, light: NSColor) -> Color {
+    public static func adaptive(dark: NSColor, light: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
         })
     }
     #else
     /// Resolves a dark/light pair against the trait collection.
-    private static func adaptive(dark: UIColor, light: UIColor) -> Color {
+    public static func adaptive(dark: UIColor, light: UIColor) -> Color {
         Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark ? dark : light
         })
@@ -183,9 +299,12 @@ public enum WidgetChrome {
     }
 }
 
-/// Fixed-size card shell: Settings-style fill, no stroke. `padded` insets content.
+/// Fixed-size card shell: uses native system chrome by default and delegates
+/// to `prizmxSurfaceTheme.cardSurface` when a host supplies a custom theme.
 public struct WidgetCard<Content: View>: View {
     @Environment(\.widgetUnit) private var unit
+    @Environment(\.prizmxSurfaceTheme) private var surfaceTheme
+    @State private var isHovered = false
 
     public var size: WidgetSize
     public var padded: Bool
@@ -203,19 +322,80 @@ public struct WidgetCard<Content: View>: View {
 
     public var body: some View {
         let pixel = size.pixelSize(unit: unit, spacing: WidgetGrid.spacing)
-        // Pixel frame before chrome so a tall child cannot inflate the fill.
-        content()
+        let base = content()
             .padding(padded ? WidgetChrome.padding : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .frame(width: pixel.width, height: pixel.height)
-            .clipShape(WidgetChrome.shape)
-            .background(WidgetChrome.fill, in: WidgetChrome.shape)
-            .shadow(color: WidgetChrome.cardShadow, radius: 2.5, y: 1.5)
+
+        if let decorate = surfaceTheme.cardSurface {
+            decorate(AnyView(base), surfaceTheme.cardCornerRadius, isHovered)
+                #if os(macOS)
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        isHovered = hovering
+                    }
+                }
+                #endif
+        } else {
+            base
+                .clipShape(WidgetChrome.shape)
+                .background(WidgetChrome.fill, in: WidgetChrome.shape)
+                .shadow(color: WidgetChrome.cardShadow, radius: 2.5, y: 1.5)
+        }
+    }
+}
+
+/// Unified top-right icon action button shared by Home widget cards.
+public struct WidgetIconButton: View {
+    public var systemImage: String
+    public var help: String
+    public var enabled: Bool
+    public var isLoading: Bool
+    public var action: () -> Void
+
+    public init(
+        systemImage: String,
+        help: String = "",
+        enabled: Bool = true,
+        isLoading: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.systemImage = systemImage
+        self.help = help
+        self.enabled = enabled
+        self.isLoading = isLoading
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Group {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 15, weight: .semibold))
+                }
+            }
+            .frame(width: 20, height: 20)
+            .contentShape(Rectangle())
+        }
+        #if os(macOS)
+        .buttonStyle(.borderless)
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .disabled(!enabled || isLoading)
+        .help(help)
+        .accessibilityLabel(help.isEmpty ? systemImage : help)
     }
 }
 
 /// Top-leading icon + uppercase title, optional headline, trailing accessory.
 public struct WidgetHeader<Accessory: View>: View {
+    @Environment(\.prizmxSurfaceTheme) private var surfaceTheme
+
     public var title: String
     public var systemImage: String?
     public var headline: String?
@@ -238,16 +418,20 @@ public struct WidgetHeader<Accessory: View>: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .center, spacing: 7) {
                 if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(WidgetTypography.cardTitle)
-                        .foregroundStyle(.secondary)
-                        .frame(
-                            width: WidgetTypography.headerIconSize,
-                            height: WidgetTypography.headerIconSize,
-                            alignment: .center
-                        )
+                    if let headerIcon = surfaceTheme.headerIcon {
+                        headerIcon(systemImage, title)
+                    } else {
+                        Image(systemName: systemImage)
+                            .font(WidgetTypography.cardTitle)
+                            .foregroundStyle(.secondary)
+                            .frame(
+                                width: WidgetTypography.headerIconSize,
+                                height: WidgetTypography.headerIconSize,
+                                alignment: .center
+                            )
+                    }
                 }
                 Text(title.uppercased())
                     .font(WidgetTypography.cardTitle)
@@ -255,7 +439,7 @@ public struct WidgetHeader<Accessory: View>: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .frame(height: WidgetTypography.headerRowHeight, alignment: .leading)
+            .frame(height: surfaceTheme.headerRowHeight, alignment: .leading)
             .overlay(alignment: .trailing) {
                 accessory()
             }

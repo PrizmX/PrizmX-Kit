@@ -66,24 +66,36 @@ struct WelcomeView: View {
                 }
 
                 step(2, "Choose how traffic goes through PrizmX") {
-                    Toggle(isOn: $appModel.systemProxyEnabled) {
-                        Text("System Proxy")
-                        Text("Apps that follow macOS proxy settings (browsers, most apps) use PrizmX.")
+                    if appModel.capabilities.supportsSystemProxy {
+                        Toggle(isOn: $appModel.systemProxyEnabled) {
+                            Text("System Proxy")
+                            Text("Apps that follow macOS proxy settings (browsers, most apps) use PrizmX.")
+                        }
                     }
                     Toggle(isOn: $appModel.tunModeEnabled) {
-                        Text("TUN Mode")
-                        Text("Also captures apps that ignore proxy settings. The first time, macOS asks you to allow the PrizmX Tunnel system extension in System Settings.")
+                        Text(appModel.capabilities.supportsSystemProxy ? "TUN Mode" : "VPN Tunnel")
+                        if appModel.capabilities.usesSystemExtension {
+                            Text("Also captures apps that ignore proxy settings. The first time, macOS asks you to allow the PrizmX Tunnel system extension in System Settings.")
+                        } else {
+                            Text("Routes your Mac's network traffic through the PrizmX VPN tunnel. The first time, macOS asks you to allow adding the VPN configuration.")
+                        }
                     }
                 }
                 .disabled(store.activeProfile == nil)
                 .opacity(store.activeProfile == nil ? 0.5 : 1)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle("Share anonymous usage data", isOn: $appModel.analyticsEnabled)
-                        .toggleStyle(.checkbox)
-                    Text("App launches, versions, and whether TUN or System Proxy is on. Never profiles, nodes or traffic. You can change this in Settings.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if appModel.hostConfiguration.analytics != nil {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle("Share anonymous usage data", isOn: $appModel.analyticsEnabled)
+                            .toggleStyle(.checkbox)
+                        Text(
+                            appModel.capabilities.supportsSystemProxy
+                                ? "App launches, versions, and whether TUN or System Proxy is on. Never profiles, nodes or traffic. You can change this in Settings."
+                                : "App launches, versions, and whether Tunnel is on. Never profiles, nodes or traffic. You can change this in Settings."
+                        )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 if store.activeProfile != nil {

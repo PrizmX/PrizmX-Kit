@@ -1,53 +1,48 @@
 import AppKit
+import PrizmXUIComponents
 import SwiftUI
 
 /// Feature & platform capability flags distinguishing direct-distributed
-/// Community macOS from sandboxed Mac App Store builds.
-public struct MacHostCapabilities: Sendable, Equatable {
-    /// Developer ID System Extension transport (XPC + runtimeKitRoot). False for MAS App Extension.
+/// macOS builds from sandboxed builds.
+nonisolated public struct MacHostCapabilities: Sendable, Equatable {
+    /// Developer ID System Extension transport (XPC + runtimeKitRoot). False for App Extension builds.
     public var usesSystemExtension: Bool
-    /// Privileged/authorized System Proxy toggle (disabled in MAS sandbox).
+    /// Privileged/authorized System Proxy toggle (disabled under App Sandbox).
     public var supportsSystemProxy: Bool
-    /// libproc-based per-app traffic attribution & Apps pane (disabled in MAS sandbox).
+    /// libproc-based per-app traffic attribution & Apps pane (disabled under App Sandbox).
     public var supportsProcessAttribution: Bool
     /// CoreLocation Wi-Fi SSID prompt (disabled when Location entitlement is absent).
     public var supportsLocationSSID: Bool
-    /// System On-Demand Always On toggle in TUN Settings.
-    public var showsAlwaysOn: Bool
 
     public init(
         usesSystemExtension: Bool = true,
         supportsSystemProxy: Bool = true,
         supportsProcessAttribution: Bool = true,
-        supportsLocationSSID: Bool = true,
-        showsAlwaysOn: Bool = true
+        supportsLocationSSID: Bool = true
     ) {
         self.usesSystemExtension = usesSystemExtension
         self.supportsSystemProxy = supportsSystemProxy
         self.supportsProcessAttribution = supportsProcessAttribution
         self.supportsLocationSSID = supportsLocationSSID
-        self.showsAlwaysOn = showsAlwaysOn
     }
 
     public static let community = MacHostCapabilities(
         usesSystemExtension: true,
         supportsSystemProxy: true,
         supportsProcessAttribution: true,
-        supportsLocationSSID: true,
-        showsAlwaysOn: true
+        supportsLocationSSID: true
     )
 
-    public static let appStore = MacHostCapabilities(
+    public static let sandboxed = MacHostCapabilities(
         usesSystemExtension: false,
         supportsSystemProxy: false,
         supportsProcessAttribution: false,
-        supportsLocationSSID: false,
-        showsAlwaysOn: true
+        supportsLocationSSID: false
     )
 }
 
-/// Optional host-supplied analytics adapter (e.g. PostHog in Community).
-public struct MacAnalyticsAdapter: Sendable {
+/// Optional host-supplied analytics adapter.
+nonisolated public struct MacAnalyticsAdapter: Sendable {
     public var isEnabled: @MainActor @Sendable () -> Bool
     public var setEnabled: @MainActor @Sendable (Bool) -> Void
     public var updateProxyState: @MainActor @Sendable (_ tun: Bool, _ systemProxy: Bool) -> Void
@@ -63,37 +58,134 @@ public struct MacAnalyticsAdapter: Sendable {
     }
 }
 
-/// View & lifecycle extension points allowing Store builds to inject
-/// PrizmX-Premium widgets and Pro settings without adding a dependency from
-/// open-source PrizmX-Kit on PrizmX-Premium.
+/// Neutral host-injected sidebar destination.
 @MainActor
-public struct MacHostPlugins {
-    /// Optional medium Home Dashboard widget (e.g. animated vector Exit Location map).
-    public var exitLocationWidget: (@MainActor (AppModel) -> AnyView)?
-    /// Optional top Settings section (e.g. PrizmX Pro subscription status).
-    public var settingsTopSection: (@MainActor () -> AnyView)?
-    /// Optional extra rows inside Settings → General (e.g. ProxyHelperRow in Community).
-    public var settingsGeneralExtra: (@MainActor () -> AnyView)?
-    /// Optional extra rows inside Settings → Resources (e.g. Automatic Updates in Pro).
-    public var settingsResourcesExtra: (@MainActor () -> AnyView)?
-    /// Optional Privacy Policy & Open Source Licenses links in Settings → About.
-    public var showsComplianceLinks: Bool
-    /// Optional launch / foreground hook (e.g. Pro auto-updater).
-    public var onAppActive: (@MainActor (AppModel) async -> Void)?
+public struct MacHostSidebarItem: Identifiable {
+    public var id: String
+    public var title: String
+    public var systemImage: String
+    public var usesAutomaticToolbarBackground: Bool
+    public var makeView: @MainActor (AppModel) -> AnyView
 
     public init(
-        exitLocationWidget: (@MainActor (AppModel) -> AnyView)? = nil,
-        settingsTopSection: (@MainActor () -> AnyView)? = nil,
+        id: String,
+        title: String,
+        systemImage: String,
+        usesAutomaticToolbarBackground: Bool = false,
+        makeView: @escaping @MainActor (AppModel) -> AnyView
+    ) {
+        self.id = id
+        self.title = title
+        self.systemImage = systemImage
+        self.usesAutomaticToolbarBackground = usesAutomaticToolbarBackground
+        self.makeView = makeView
+    }
+}
+
+/// Neutral host-injected sidebar group rendered between ROUTING and ADVANCED.
+@MainActor
+public struct MacHostSidebarSection: Identifiable {
+    public var id: String { title }
+    public var title: String
+    public var items: [MacHostSidebarItem]
+
+    public init(title: String, items: [MacHostSidebarItem]) {
+        self.title = title
+        self.items = items
+    }
+}
+
+/// Neutral host-injected Home dashboard widget.
+@MainActor
+public struct MacHostHomeWidget: Identifiable {
+    public var id: String
+    public var size: WidgetSize
+    public var title: String
+    public var summary: String
+    public var systemImage: String
+    public var defaultInsertIndex: Int
+    public var makeView: @MainActor (AppModel) -> AnyView
+
+    public init(
+        id: String,
+        size: WidgetSize,
+        title: String,
+        summary: String,
+        systemImage: String,
+        defaultInsertIndex: Int = 1,
+        makeView: @escaping @MainActor (AppModel) -> AnyView
+    ) {
+        self.id = id
+        self.size = size
+        self.title = title
+        self.summary = summary
+        self.systemImage = systemImage
+        self.defaultInsertIndex = defaultInsertIndex
+        self.makeView = makeView
+    }
+
+    public var widgetID: HomeWidgetID { .custom(id) }
+}
+
+/// Neutral view & lifecycle extension points allowing host apps to inject
+/// custom widgets, sidebar sections, Settings, and Inspector panels.
+@MainActor
+public struct MacHostPlugins {
+    /// Optional host-supplied Home dashboard widgets.
+    public var customHomeWidgets: [MacHostHomeWidget]
+    /// Optional default hidden Home widgets when no user preference is saved yet.
+    public var defaultHiddenHomeWidgets: Set<HomeWidgetID>
+    /// Optional custom header bar rendered above the Home widget grid.
+    public var homeHeaderBar: (@MainActor (AppModel, HomeWidgetLayout, @escaping () -> Void) -> AnyView)?
+    /// Optional custom widget-customization sheet presented from Home.
+    public var homeCustomizeSheet: (@MainActor (HomeWidgetLayout, [MacHostHomeWidget]) -> AnyView)?
+    /// Optional custom Settings pane replacing the default native Form layout.
+    public var customSettingsPane: (@MainActor (AppModel) -> AnyView)?
+    /// Optional extra rows inside Settings → General (e.g. helper setup row).
+    public var settingsGeneralExtra: (@MainActor () -> AnyView)?
+    /// Optional detail panel shown below the Inspector table when a row is selected.
+    public var inspectorDetailPanel: (@MainActor (InspectorRequest, AppModel) -> AnyView)?
+    /// Optional extra toolbar control in Inspector.
+    public var inspectorToolbarExtra: (@MainActor (AppModel) -> AnyView)?
+    /// Optional host-supplied sidebar sections.
+    public var extraSidebarSections: [MacHostSidebarSection]
+    /// Optional launch / foreground lifecycle hook.
+    public var onAppActive: (@MainActor (AppModel) async -> Void)?
+
+    public func sidebarItem(for id: String) -> MacHostSidebarItem? {
+        for section in extraSidebarSections {
+            if let match = section.items.first(where: { $0.id == id }) {
+                return match
+            }
+        }
+        return nil
+    }
+
+    public func customHomeWidget(for id: String) -> MacHostHomeWidget? {
+        customHomeWidgets.first(where: { $0.id == id })
+    }
+
+    public init(
+        customHomeWidgets: [MacHostHomeWidget] = [],
+        defaultHiddenHomeWidgets: Set<HomeWidgetID> = [],
+        homeHeaderBar: (@MainActor (AppModel, HomeWidgetLayout, @escaping () -> Void) -> AnyView)? = nil,
+        homeCustomizeSheet: (@MainActor (HomeWidgetLayout, [MacHostHomeWidget]) -> AnyView)? = nil,
+        customSettingsPane: (@MainActor (AppModel) -> AnyView)? = nil,
         settingsGeneralExtra: (@MainActor () -> AnyView)? = nil,
-        settingsResourcesExtra: (@MainActor () -> AnyView)? = nil,
-        showsComplianceLinks: Bool = false,
+        inspectorDetailPanel: (@MainActor (InspectorRequest, AppModel) -> AnyView)? = nil,
+        inspectorToolbarExtra: (@MainActor (AppModel) -> AnyView)? = nil,
+        extraSidebarSections: [MacHostSidebarSection] = [],
         onAppActive: (@MainActor (AppModel) async -> Void)? = nil
     ) {
-        self.exitLocationWidget = exitLocationWidget
-        self.settingsTopSection = settingsTopSection
+        self.customHomeWidgets = customHomeWidgets
+        self.defaultHiddenHomeWidgets = defaultHiddenHomeWidgets
+        self.homeHeaderBar = homeHeaderBar
+        self.homeCustomizeSheet = homeCustomizeSheet
+        self.customSettingsPane = customSettingsPane
         self.settingsGeneralExtra = settingsGeneralExtra
-        self.settingsResourcesExtra = settingsResourcesExtra
-        self.showsComplianceLinks = showsComplianceLinks
+        self.inspectorDetailPanel = inspectorDetailPanel
+        self.inspectorToolbarExtra = inspectorToolbarExtra
+        self.extraSidebarSections = extraSidebarSections
         self.onAppActive = onAppActive
     }
 
@@ -105,12 +197,12 @@ public struct MacHostPlugins {
 public struct MacHostConfiguration {
     public var capabilities: MacHostCapabilities
     public var analytics: MacAnalyticsAdapter?
-    /// Developer ID Community passes `TunnelSystemExtension.activate`; MAS leaves `nil`.
+    /// Developer ID builds pass `TunnelSystemExtension.activate`; App Extension builds leave `nil`.
     public var activateTunnelExtension: (@MainActor () async throws -> Void)?
     /// True when the bundled system extension is newer than the activated one
     /// so TUN should stop cleanly before replacement.
     public var needsTunnelExtensionUpgrade: (@MainActor () -> Bool)?
-    /// Developer ID Community passes `ProxyHelperSetup.prepare`; MAS leaves `nil`.
+    /// Developer ID builds pass `ProxyHelperSetup.prepare`; sandboxed builds leave `nil`.
     public var prepareSystemProxyHelper: (@MainActor () async -> Void)?
     public var plugins: MacHostPlugins
 
@@ -120,18 +212,18 @@ public struct MacHostConfiguration {
         activateTunnelExtension: (@MainActor () async throws -> Void)? = nil,
         needsTunnelExtensionUpgrade: (@MainActor () -> Bool)? = nil,
         prepareSystemProxyHelper: (@MainActor () async -> Void)? = nil,
-        plugins: MacHostPlugins = .none
+        plugins: MacHostPlugins? = nil
     ) {
         self.capabilities = capabilities
         self.analytics = analytics
         self.activateTunnelExtension = activateTunnelExtension
         self.needsTunnelExtensionUpgrade = needsTunnelExtensionUpgrade
         self.prepareSystemProxyHelper = prepareSystemProxyHelper
-        self.plugins = plugins
+        self.plugins = plugins ?? .none
     }
 
     public static let community = MacHostConfiguration(capabilities: .community)
-    public static let appStore = MacHostConfiguration(capabilities: .appStore)
+    public static let sandboxed = MacHostConfiguration(capabilities: .sandboxed)
 }
 
 /// Secondary SwiftUI windows default to zoom (+). Match the main window fullscreen traffic light.

@@ -1,5 +1,5 @@
 import AppKit
-import AppKit
+import PrizmXUIEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -18,22 +18,11 @@ func openTextFileInDefaultEditor(_ url: URL) {
     }
     workspace.activateFileViewerSelecting([url])
 }
-import PrizmXUIEngine
 
-extension View {
-    /// When a managed sidebar is collapsed, drop the auto system toggle so it
-    /// is not torn down and re-created mid-animation (visible flicker); the
-    /// caller supplies a stable custom toggle in the detail toolbar instead.
-    ///
-    /// Keep this unbranched: an if/else wrapper swaps view identity, so every
-    /// toggle destroys and recreates the sidebar list, and the auto-selected
-    /// first row is written back as the new selection.
-    ///
-    /// The swap reconciles the window toolbar, so persistent icons must live
-    /// on the detail pane (Rules, InspectorDetail), not on the split view.
-    func hidingSystemSidebarToggle(_ hidden: Bool) -> some View {
-        toolbar(removing: hidden ? .sidebarToggle : nil)
-    }
+/// Copies a string to the macOS general pasteboard.
+func copyToPasteboard(_ string: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(string, forType: .string)
 }
 
 /// Plus/minus (and similar) capsule on Profiles / Policies / Rules / Events.
@@ -146,13 +135,23 @@ struct ErrorToolbarButton: View {
             .foregroundStyle(.orange)
             .help(error)
             .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Error", systemImage: "exclamationmark.triangle.fill")
-                        .font(.headline)
-                        .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.orange)
+                            .frame(width: 22, height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                    .fill(Color.orange.opacity(0.16))
+                            )
+                        Text("Error")
+                            .font(.headline)
+                    }
+                    Divider()
                     ScrollView {
                         Text(error)
-                            .font(.body)
+                            .font(.callout)
                             .textSelection(.enabled)
                             // Wrap at the popover width instead of truncating
                             // to one line; ScrollView caps long errors.

@@ -1,5 +1,6 @@
 import SwiftUI
 import PrizmXNodes
+import PrizmXUIComponents
 import PrizmXUIEngine
 
 /// Grouped node table with search and concurrent ping. As in Policies, a
@@ -7,6 +8,7 @@ import PrizmXUIEngine
 /// the node and closes the window.
 public struct NodeSelectPane: View {
     @Environment(AppModel.self) private var appModel
+    @Environment(\.prizmxSurfaceTheme) private var surfaceTheme
     public init() {}
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var highlightedID: OutboundNode.ID?
@@ -19,6 +21,12 @@ public struct NodeSelectPane: View {
                 emptyState
             } else {
                 nodeTable
+            }
+        }
+        .scrollContentBackground(surfaceTheme.usesTransparentTables ? .hidden : .automatic)
+        .background {
+            if let backdrop = surfaceTheme.windowBackdrop {
+                backdrop(appModel.isVPNOn)
             }
         }
         .navigationTitle("Select Node")
@@ -126,7 +134,7 @@ public struct NodeSelectPane: View {
                 }
             }
         }
-        .tableStyle(.inset)
+        .prizmxTableStyle()
         .contextMenu(forSelectionType: OutboundNode.ID.self) { ids in
             if let node = node(ids.first) {
                 Button("Select") { selectAndClose(node) }

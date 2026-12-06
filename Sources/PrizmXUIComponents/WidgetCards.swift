@@ -263,7 +263,7 @@ public struct RankingCard<Accessory: View>: View {
                 VStack(alignment: .leading, spacing: RankingLayout.stackSpacing) {
                     WidgetHeader(
                         title: "Ranking",
-                        systemImage: "waveform.path.ecg",
+                        systemImage: "chart.bar",
                         size: .large
                     )
                     RankingHourlyChart(samples: hourly)
@@ -590,21 +590,30 @@ public struct OutboundCard<PickerContent: View>: View {
 /// System Proxy → mixed-port in the main app; TUN → the Packet Tunnel.
 /// Distinct from the sidebar's Debug → Capture (HTTP recording).
 public struct TakeoverCard: View {
+    public var headerTitle: String
     public var headline: String
     public var startedAt: Date?
     public var proxyIsOn: Binding<Bool>?
     public var tunIsOn: Binding<Bool>
+    public var tunTitle: String
+    public var tunSubtitle: String
 
     public init(
+        headerTitle: String = "Takeover",
         headline: String,
         startedAt: Date? = nil,
         proxyIsOn: Binding<Bool>? = nil,
-        tunIsOn: Binding<Bool>
+        tunIsOn: Binding<Bool>,
+        tunTitle: String = "TUN",
+        tunSubtitle: String = "All traffic via utun"
     ) {
+        self.headerTitle = headerTitle
         self.headline = headline
         self.startedAt = startedAt
         self.proxyIsOn = proxyIsOn
         self.tunIsOn = tunIsOn
+        self.tunTitle = tunTitle
+        self.tunSubtitle = tunSubtitle
     }
 
     public var body: some View {
@@ -613,7 +622,7 @@ public struct TakeoverCard: View {
                 let compact = geo.size.height < TakeoverLayout.regularMinHeight
                 VStack(alignment: .leading, spacing: 4) {
                     WidgetHeader(
-                        title: "Takeover",
+                        title: headerTitle,
                         systemImage: "network",
                         size: .medium
                     ) {
@@ -621,8 +630,8 @@ public struct TakeoverCard: View {
                     }
                     WidgetSplitValue(value: headline)
                     Spacer(minLength: 0)
-                    HStack(alignment: .top, spacing: 12) {
-                        if let proxyIsOn {
+                    if let proxyIsOn {
+                        HStack(alignment: .top, spacing: 12) {
                             WidgetSwitchRow(
                                 title: "System Proxy",
                                 subtitle: "HTTP & HTTPS via mixed-port",
@@ -630,14 +639,39 @@ public struct TakeoverCard: View {
                                 isOn: proxyIsOn,
                                 compact: compact
                             )
+                            WidgetSwitchRow(
+                                title: tunTitle,
+                                subtitle: tunSubtitle,
+                                systemImage: "shield.lefthalf.filled",
+                                isOn: tunIsOn,
+                                compact: compact
+                            )
                         }
-                        WidgetSwitchRow(
-                            title: "TUN",
-                            subtitle: "All traffic via utun",
-                            systemImage: "shield.lefthalf.filled",
-                            isOn: tunIsOn,
-                            compact: compact
-                        )
+                    } else {
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "shield.lefthalf.filled")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    Text(tunTitle)
+                                        .font(WidgetTypography.switchTitle)
+                                        .lineLimit(1)
+                                }
+                                if !compact {
+                                    Text(tunSubtitle)
+                                        .font(WidgetTypography.switchSubtitle)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            Toggle(tunTitle, isOn: tunIsOn)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                        }
+                        .help(tunSubtitle)
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -864,7 +898,7 @@ public struct NodeCard<Accessory: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 WidgetHeader(
                     title: "Node",
-                    systemImage: "point.3.connected.trianglepath.dotted",
+                    systemImage: "server.rack",
                     size: .medium,
                     accessory: accessory
                 )
@@ -977,7 +1011,7 @@ public struct ConnectionsCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 WidgetMetricBlock(
                     title: "Connections",
-                    systemImage: "link"
+                    systemImage: "point.3.connected.trianglepath.dotted"
                 ) {
                     WidgetProtocolSplitValue(tcp: tcpCount, udp: udpCount)
                 }
@@ -986,6 +1020,99 @@ public struct ConnectionsCard: View {
                     ("Processes", processesText),
                     ("Hosts", hostsText)
                 ])
+            }
+        }
+    }
+}
+
+// MARK: - Override DNS & DNS Cache
+
+public struct OverrideDNSCard: View {
+    @Binding public var isOn: Bool
+
+    public init(isOn: Binding<Bool>) {
+        self._isOn = isOn
+    }
+
+    public var body: some View {
+        WidgetCard(size: .small) {
+            VStack(alignment: .leading, spacing: 6) {
+                WidgetMetricBlock(
+                    title: "Override DNS",
+                    systemImage: "globe"
+                ) {
+                    HStack(alignment: .center, spacing: 6) {
+                        WidgetSplitValue(value: isOn ? "On" : "Off")
+                        Spacer(minLength: 4)
+                        Toggle("Override DNS", isOn: $isOn)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                }
+                Spacer(minLength: 0)
+                WidgetFootRow(items: [
+                    ("Resolver", isOn ? "Merged" : "Profile"),
+                    ("Fallback", isOn ? "Public" : "Off")
+                ])
+            }
+        }
+    }
+}
+
+public struct DNSCacheCard<Accessory: View>: View {
+    public var isConnected: Bool
+    public var totalCount: Int
+    public var directCount: Int
+    public var proxyCount: Int
+    public var skipCount: Int
+    @ViewBuilder public var accessory: () -> Accessory
+
+    public init(
+        isConnected: Bool,
+        totalCount: Int,
+        directCount: Int,
+        proxyCount: Int,
+        skipCount: Int,
+        @ViewBuilder accessory: @escaping () -> Accessory
+    ) {
+        self.isConnected = isConnected
+        self.totalCount = totalCount
+        self.directCount = directCount
+        self.proxyCount = proxyCount
+        self.skipCount = skipCount
+        self.accessory = accessory
+    }
+
+    public var body: some View {
+        WidgetCard(size: .small) {
+            VStack(alignment: .leading, spacing: 6) {
+                WidgetMetricBlock(
+                    title: "DNS Cache",
+                    systemImage: "cylinder.split.1x2",
+                    accessory: accessory
+                ) {
+                    if isConnected {
+                        WidgetSplitValue(
+                            value: totalCount.formatted(),
+                            unit: totalCount == 1 ? "rec" : "recs"
+                        )
+                    } else {
+                        WidgetSplitValue(value: "Idle")
+                    }
+                }
+                Spacer(minLength: 0)
+                WidgetFootRow(
+                    items: isConnected
+                        ? [
+                            ("Direct", "\(directCount)"),
+                            ("Proxy", "\(proxyCount)")
+                        ]
+                        : [
+                            ("Skip", "\(skipCount)"),
+                            ("State", "Offline")
+                        ]
+                )
             }
         }
     }

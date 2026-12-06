@@ -1,42 +1,43 @@
 import AppKit
 import SwiftUI
 import PrizmXServices
+import PrizmXUIComponents
 
-struct InspectorRequest: Identifiable, Hashable, Sendable {
-    let id: UUID
-    let serial: UInt64?
-    let timestamp: Date
-    let appName: String
-    let appBundleID: String?
-    let appExecutablePath: String?
-    let closed: Bool
-    let route: FlowRoute
-    let rule: String
-    let uploadBytes: UInt64
-    let downloadBytes: UInt64
-    let url: String
-    let milliseconds: Int
-    let clientEnd: String
-    let remoteEnd: String
-    let port: UInt16
-    let isLANClient: Bool
-    let lanAddress: String?
-    let placeholderSystemImage: String?
+public struct InspectorRequest: Identifiable, Hashable, Sendable {
+    public let id: UUID
+    public let serial: UInt64?
+    public let timestamp: Date
+    public let appName: String
+    public let appBundleID: String?
+    public let appExecutablePath: String?
+    public let closed: Bool
+    public let route: FlowRoute
+    public let rule: String
+    public let uploadBytes: UInt64
+    public let downloadBytes: UInt64
+    public let url: String
+    public let milliseconds: Int
+    public let clientEnd: String
+    public let remoteEnd: String
+    public let port: UInt16
+    public let isLANClient: Bool
+    public let lanAddress: String?
+    public let placeholderSystemImage: String?
     // Built once per row: filter, grouping and sort read these for every row
     // on each refresh, and the table for every visible cell.
-    let idLabel: String
-    let timeLabel: String
+    public let idLabel: String
+    public let timeLabel: String
     /// Close reason mapped for the table. Raw `eof` is Completed.
-    let statusLabel: String
+    public let statusLabel: String
     /// Rule policy to exit: `🎯Direct → DIRECT`, `AI → 🇺🇸 San Jose 07`.
-    let routeLabel: String
+    public let routeLabel: String
     /// Matched rule without its policy: `DOMAIN-SUFFIX,claude.ai`.
-    let ruleLabel: String
-    let protocolLabel: String
+    public let ruleLabel: String
+    public let protocolLabel: String
     /// Stable Apps / Inspector grouping key (bundle ID when present).
-    let accountingKey: String
+    public let accountingKey: String
     /// Host without port, for Host grouping.
-    let hostLabel: String
+    public let hostLabel: String
     private let searchText: String
 
     /// `fallbackSerial` numbers flows from tunnels that send none.
@@ -170,26 +171,11 @@ public struct InspectorPane: View {
 
     public init() {}
 
-    private var isSidebarCollapsed: Bool {
-        columnVisibility == .detailOnly
-    }
-
     public var body: some View {
-        // Same toggle as the main window: the system button stays in the
-        // sidebar while it is open. Only the collapsed state uses a custom
-        // one, so the system button is not moved across the divider.
         NavigationSplitView(columnVisibility: $columnVisibility) {
             groupSidebar
-                .hidingSystemSidebarToggle(isSidebarCollapsed)
         } detail: {
             InspectorDetail()
-        }
-        .toolbar {
-            if isSidebarCollapsed {
-                ToolbarItem(placement: .navigation) {
-                    sidebarToggleButton
-                }
-            }
         }
         .hiddenWindowToolbarBackground()
         // Rows are rebuilt only while this is on screen.
@@ -198,14 +184,6 @@ public struct InspectorPane: View {
             appModel.isInspectorPresented = false
             appModel.inspectorFilter = ""
         }
-    }
-
-    private var sidebarToggleButton: some View {
-        Button("Toggle Sidebar", systemImage: "sidebar.left") {
-            NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)
-        }
-        .labelStyle(.iconOnly)
-        .help("Toggle Sidebar")
     }
 
     private var groupSidebar: some View {
@@ -219,14 +197,16 @@ public struct InspectorPane: View {
         )
         .navigationSplitViewColumnWidth(min: 180, ideal: 208, max: 260)
         .modifier(TopSafeAreaBarModifier {
-            AppSegmentedControl(
-                options: InspectorGrouping.allCases.map { ($0, $0.title) },
-                selection: $appModel.inspectorGrouping,
-                size: .small,
-                fill: true
-            )
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            if appModel.capabilities.supportsProcessAttribution {
+                AppSegmentedControl(
+                    options: InspectorGrouping.allCases.map { ($0, $0.title) },
+                    selection: $appModel.inspectorGrouping,
+                    size: .small,
+                    fill: true
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
         })
     }
 
@@ -239,10 +219,30 @@ public struct InspectorPane: View {
 /// Detail column. Kept separate so sidebar collapse does not re-render it.
 private struct InspectorDetail: View {
     @Environment(AppModel.self) private var appModel
+    @Environment(\.prizmxSurfaceTheme) private var surfaceTheme
 
     var body: some View {
         @Bindable var appModel = appModel
-        requestTable
+        Group {
+            if let detailBuilder = appModel.hostConfiguration.plugins.inspectorDetailPanel,
+               let selectedID = appModel.selectedInspectorRequestID,
+               let selected = appModel.inspectorRows.first(where: { $0.id == selectedID })
+            {
+                VSplitView {
+                    requestTable
+                        .frame(minHeight: 180)
+                    detailBuilder(selected, appModel)
+                        .frame(minHeight: 200, idealHeight: 260)
+                }
+            } else {
+                requestTable
+            }
+        }
+        .background {
+            if let backdrop = surfaceTheme.windowBackdrop {
+                backdrop(appModel.isVPNOn)
+            }
+        }
             .navigationTitle("Inspector")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -254,6 +254,11 @@ private struct InspectorDetail: View {
                         }
                     }
                     .appToolbarSegmentedStyle()
+                }
+                if let toolbarExtra = appModel.hostConfiguration.plugins.inspectorToolbarExtra {
+                    ToolbarItem(placement: .primaryAction) {
+                        toolbarExtra(appModel)
+                    }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button("Clear", systemImage: "xmark.circle") {

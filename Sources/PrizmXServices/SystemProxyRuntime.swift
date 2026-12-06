@@ -74,23 +74,28 @@ public final class SystemProxyRuntime: @unchecked Sendable {
     /// Not the unfair lock: the configurator may block on authorization.
     private let proxyGate = NSLock()
     private let systemProxy: SystemProxyControl
-    #if canImport(PrizmXAttribution)
-    /// The app is a client of its own listener too (External IP lookup and
-    /// other URLSession requests follow the system proxy). Root / system
-    /// account clients come from the Packet Tunnel's view, while it runs.
-    private let flowAttributor: (any FlowAttributing)? = TunnelAssistedAttributor(
-        local: ProcessFlowAttributor(includesOwnProcess: true)
-    )
-    #else
-    private let flowAttributor: (any FlowAttributing)? = nil
-    #endif
+    private let flowAttributor: (any FlowAttributing)?
 
-    public convenience init() {
-        self.init(systemProxy: .live)
+    public convenience init(enableAttribution: Bool = true) {
+        self.init(systemProxy: .live, enableAttribution: enableAttribution)
     }
 
-    init(systemProxy: SystemProxyControl) {
+    init(systemProxy: SystemProxyControl, enableAttribution: Bool = true) {
         self.systemProxy = systemProxy
+        #if canImport(PrizmXAttribution)
+        if enableAttribution {
+            // The app is a client of its own listener too (External IP lookup and
+            // other URLSession requests follow the system proxy). Root / system
+            // account clients come from the Packet Tunnel's view, while it runs.
+            self.flowAttributor = TunnelAssistedAttributor(
+                local: ProcessFlowAttributor(includesOwnProcess: true)
+            )
+        } else {
+            self.flowAttributor = nil
+        }
+        #else
+        self.flowAttributor = nil
+        #endif
     }
 
     /// True while mixed-port listeners are up.

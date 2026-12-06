@@ -1,4 +1,5 @@
 import AppKit
+import PrizmXUIComponents
 import SwiftUI
 
 /// Text table on `NSTableView`, for lists too large or too live for SwiftUI
@@ -9,6 +10,8 @@ import SwiftUI
 /// by ID, a changed row only gets the text of its visible cells reset, and
 /// an unchanged array is a no-op. Columns are fixed once the table is made.
 struct NativeTable<Row: Identifiable & Equatable>: View {
+    @Environment(\.prizmxSurfaceTheme) private var surfaceTheme
+
     var rows: [Row]
     var columns: [NativeTableColumn<Row>]
     @Binding var selection: Row.ID?
@@ -42,24 +45,37 @@ struct NativeTable<Row: Identifiable & Equatable>: View {
         // beneath it. Below the safe area the header draws its own opaque
         // background, which does not match the toolbar. No effect where the
         // table does not touch the top edge.
-        Representable(table: self)
+        Representable(
+            table: self,
+            transparentBackground: surfaceTheme.usesTransparentTables,
+            stylistFactory: surfaceTheme.nativeTableStylistFactory
+        )
             .ignoresSafeArea(.container, edges: .top)
     }
 
     private struct Representable: NSViewRepresentable {
         var table: NativeTable
+        var transparentBackground: Bool
+        var stylistFactory: (@MainActor () -> any PrizmXNativeTableStylist)?
 
         func makeCoordinator() -> NativeTableCoordinator {
             let model = NativeTableModel(table)
-            return NativeTableCoordinator(model: model)
+            return NativeTableCoordinator(
+                model: model,
+                stylist: stylistFactory?()
+            )
         }
 
         func makeNSView(context: Context) -> NSScrollView {
-            table.makeScrollView(coordinator: context.coordinator)
+            table.makeScrollView(
+                coordinator: context.coordinator,
+                transparentBackground: transparentBackground
+            )
         }
 
         func updateNSView(_ scroll: NSScrollView, context: Context) {
             (context.coordinator.model as? NativeTableModel<Row>)?.apply(table)
+            context.coordinator.refreshSelectionStyle()
         }
 
         static func dismantleNSView(_ scroll: NSScrollView, coordinator: NativeTableCoordinator) {
@@ -67,11 +83,15 @@ struct NativeTable<Row: Identifiable & Equatable>: View {
         }
     }
 
-    private func makeScrollView(coordinator: NativeTableCoordinator) -> NSScrollView {
+    private func makeScrollView(coordinator: NativeTableCoordinator, transparentBackground: Bool) -> NSScrollView {
         let table = NSTableView()
+        // `.inset` sets AppKit's native intercellSpacing (17pt horizontal),
+        // matching SwiftUI `Table`'s header-to-divider padding and column gaps.
         table.style = .inset
-        table.usesAlternatingRowBackgroundColors = true
-        table.rowHeight = 24
+        table.usesAlternatingRowBackgroundColors = !transparentBackground
+        table.backgroundColor = transparentBackground ? .clear : .controlBackgroundColor
+        table.rowHeight = PrizmXTableMetrics.rowHeight
+        table.gridStyleMask = []
         table.allowsMultipleSelection = false
         table.allowsEmptySelection = true
         table.allowsColumnReordering = true
@@ -124,17 +144,34 @@ private protocol NativeTableControlling: AnyObject {
 
 private final class NativeTableCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     var model: (any NativeTableControlling)?
+    private var stylist: (any PrizmXNativeTableStylist)?
     private var menuActions: [() -> Void] = []
 
-    init(model: any NativeTableControlling) {
+    init(model: any NativeTableControlling, stylist: (any PrizmXNativeTableStylist)? = nil) {
         self.model = model
+        self.stylist = stylist
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        stylist?.makeRowView(for: tableView)
+    }
+
+    func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        stylist?.configure(rowView: rowView, row: row)
     }
 
     func attach(table: NSTableView) {
         model?.table = table
+        stylist?.attach(to: table)
+    }
+
+    func refreshSelectionStyle() {
+        stylist?.scheduleRefresh()
     }
 
     func detach() {
+        stylist?.detach()
+        stylist = nil
         model?.table?.menu?.delegate = nil
         model?.table?.target = nil
         model?.table?.delegate = nil

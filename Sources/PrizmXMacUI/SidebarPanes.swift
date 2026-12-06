@@ -42,7 +42,13 @@ struct RulesPane: View {
                 }
             }
         }
-        .navigationTitle("Rules - \(rows.count)")
+        .prizmxFloatingCountBadge(
+            count: rows.count,
+            total: appModel.dashboard.profiles.rules.count,
+            singular: "rule",
+            plural: "rules"
+        )
+        .prizmxListTitle("Rules", count: rows.count)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 IconControlGroup {
@@ -139,7 +145,7 @@ struct ComingSoonPane: View {
         ConsoleEmptyState(
             title: item.title,
             systemImage: item.systemImage,
-            description: item.placeholderSummary ?? "This page is not available yet."
+            description: "This page is not available yet."
         )
         .navigationTitle(item.title)
     }
@@ -148,16 +154,36 @@ struct ComingSoonPane: View {
 struct SettingsPane: View {
     @Environment(AppModel.self) private var appModel
     @State private var showingFakeIPFilters = false
+    @State private var showingDNSCache = false
     @State private var imageCacheBytes = RemoteImageCache.diskUsageBytes
 
     var body: some View {
         @Bindable var appModel = appModel
 
-        Form {
-            if let topSection = appModel.plugins.settingsTopSection {
-                topSection()
+        Group {
+            if let customSettings = appModel.plugins.customSettingsPane {
+                customSettings(appModel)
+            } else {
+                standardFormBody
             }
+        }
+        .navigationTitle("Settings")
+        .onAppear {
+            appModel.reloadGeoStatus()
+            imageCacheBytes = RemoteImageCache.diskUsageBytes
+        }
+        .sheet(isPresented: $showingFakeIPFilters) {
+            FakeIPFilterSheet(filters: $appModel.fakeIPFilters)
+        }
+        .sheet(isPresented: $showingDNSCache) {
+            DNSCacheSheet()
+        }
+    }
 
+    private var standardFormBody: some View {
+        @Bindable var appModel = appModel
+
+        return Form {
             Section("General") {
                 LaunchAtLoginToggle()
                 if let extra = appModel.plugins.settingsGeneralExtra {
@@ -170,11 +196,9 @@ struct SettingsPane: View {
             }
 
             Section("TUN") {
-                if appModel.capabilities.showsAlwaysOn {
-                    Toggle(isOn: $appModel.alwaysOnEnabled) {
-                        Text("Always On")
-                        Text("Keep the tunnel connected across sleep and network switches via system On-Demand rules. Manual Disconnect pauses On-Demand until you reconnect.")
-                    }
+                Toggle(isOn: $appModel.alwaysOnEnabled) {
+                    Text("Always On")
+                    Text("Keep the tunnel connected across sleep and network switches via system On-Demand rules. Manual Disconnect pauses On-Demand until you reconnect.")
                 }
                 Toggle(isOn: $appModel.captureAllTrafficEnabled) {
                     Text("Route All Traffic")
@@ -183,9 +207,6 @@ struct SettingsPane: View {
             }
 
             Section("Resources & Databases") {
-                if let resourcesExtra = appModel.plugins.settingsResourcesExtra {
-                    resourcesExtra()
-                }
                 ForEach(appModel.geoStatus.all, id: \.relativePath) { asset in
                     LabeledContent(asset.name) {
                         if asset.exists, let updated = asset.updatedAt {
@@ -239,10 +260,13 @@ struct SettingsPane: View {
                     Text("Domains that receive real IP addresses instead of FakeIPs, such as *.example.com or internal hosts.")
                 }
                 LabeledContent {
-                    Button("Clear") { appModel.clearDNSCache() }
+                    HStack(spacing: 8) {
+                        Button("View…") { showingDNSCache = true }
+                        Button("Clear") { appModel.clearDNSCache() }
+                    }
                 } label: {
                     Text("DNS Cache")
-                    Text("Forget cached DNS answers and reconnect. Refreshing the active subscription does this too.")
+                    Text("Inspect or forget cached DNS answers and reconnect. Refreshing the active subscription does this too.")
                 }
             }
 
@@ -252,7 +276,11 @@ struct SettingsPane: View {
                         Text(style.title).tag(style)
                     }
                 }
-                .help("Off is a dimmed outline and System Proxy a full outline. TUN fills the core; this only changes its color.")
+                .help(
+                    appModel.capabilities.supportsSystemProxy
+                        ? "Off is a dimmed outline and System Proxy a full outline. TUN fills the core; this only changes its color."
+                        : "Off is a dimmed outline; Tunnel fills the core. This changes its connected color."
+                )
 
                 Toggle(isOn: $appModel.menuBarSpeedEnabled) {
                     Text("Show Network Speed")
@@ -291,27 +319,11 @@ struct SettingsPane: View {
             Section("About") {
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                 LabeledContent("Bundle", value: Bundle.main.bundleIdentifier ?? "app.prizmx.macos")
-                if appModel.plugins.showsComplianceLinks {
-                    if let privacy = URL(string: "https://prizmx.app/privacy") {
-                        Link("Privacy Policy", destination: privacy)
-                    }
-                    if let licenses = URL(string: "https://github.com/PrizmX") {
-                        Link("Open Source Licenses", destination: licenses)
-                    }
-                }
             }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .navigationTitle("Settings")
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear {
-            appModel.reloadGeoStatus()
-            imageCacheBytes = RemoteImageCache.diskUsageBytes
-        }
-        .sheet(isPresented: $showingFakeIPFilters) {
-            FakeIPFilterSheet(filters: $appModel.fakeIPFilters)
-        }
     }
 
     private func labeledShortcut(_ name: String, _ keys: String) -> some View {
@@ -323,7 +335,7 @@ struct SettingsPane: View {
 }
 
 extension TunnelLog.Level {
-    var title: String {
+    public var title: String {
         switch self {
         case .debug: "Debug"
         case .info: "Info"
@@ -333,22 +345,25 @@ extension TunnelLog.Level {
     }
 }
 
-private struct FakeIPFilterSheet: View {
+public struct FakeIPFilterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var filters: [String]
     @State private var draft: [String] = []
     @State private var newPattern = ""
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Skip FakeIP")
-                    .font(.headline)
-                Text("These domains bypass FakeIP and receive real IP addresses. Supports exact names and Clash wildcards like *.example.com.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+    public init(filters: Binding<[String]>) {
+        self._filters = filters
+    }
 
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PrizmXSheetHeader(
+                "Skip FakeIP",
+                subtitle: "These domains bypass FakeIP and receive real IP addresses. Supports exact names and Clash wildcards like *.example.com.",
+                systemImage: "network.slash"
+            )
+
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     TextField("Domain or pattern (e.g. *.example.com)", text: $newPattern)
                         .textFieldStyle(.roundedBorder)
@@ -357,31 +372,34 @@ private struct FakeIPFilterSheet: View {
                         .disabled(trimmedNewPattern.isEmpty)
                 }
 
-                if draft.isEmpty {
-                    Text("No custom domains added.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 140)
-                } else {
-                    List {
-                        ForEach(draft, id: \.self) { pattern in
-                            HStack {
-                                Text(pattern)
-                                    .font(.body.monospaced())
-                                Spacer()
-                                Button {
-                                    draft.removeAll { $0 == pattern }
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .foregroundStyle(.secondary)
+                PrizmXSheetInsetCard(cornerRadius: 12) {
+                    if draft.isEmpty {
+                        Text("No custom domains added.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 160)
+                    } else {
+                        List {
+                            ForEach(draft, id: \.self) { pattern in
+                                HStack {
+                                    Text(pattern)
+                                        .font(.body.monospaced())
+                                    Spacer()
+                                    Button {
+                                        draft.removeAll { $0 == pattern }
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Remove")
                                 }
-                                .buttonStyle(.plain)
-                                .help("Remove")
                             }
                         }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .frame(height: 180)
                     }
-                    .listStyle(.bordered)
-                    .frame(height: 180)
                 }
             }
             .padding(20)
@@ -394,7 +412,8 @@ private struct FakeIPFilterSheet: View {
                     .keyboardShortcut(.cancelAction)
             }
         }
-        .frame(width: 440)
+        .frame(width: 460)
+        .prizmxSheetSurface()
         .onAppear {
             draft = filters
         }

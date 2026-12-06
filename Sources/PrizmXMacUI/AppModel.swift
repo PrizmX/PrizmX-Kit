@@ -21,13 +21,13 @@ nonisolated enum AppEvent {
     static let presentNodePicker = Notification.Name("app.prizmx.presentNodePicker")
 }
 
-enum MenuBarConnectedStyle: String, CaseIterable, Identifiable, Hashable {
+public enum MenuBarConnectedStyle: String, CaseIterable, Identifiable, Hashable, Sendable {
     case monochrome
     case accent
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .monochrome: "Black & White"
         case .accent: "Theme Color"
@@ -42,11 +42,11 @@ enum MenuBarSessionState: String, Hashable {
     case tun
     case capture
 
-    var title: String {
+    func title(supportsSystemProxy: Bool) -> String {
         switch self {
         case .idle: "Not Proxied"
         case .systemProxy: "System Proxy"
-        case .tun: "TUN"
+        case .tun: supportsSystemProxy ? "TUN" : "Tunnel"
         case .capture: "Capturing"
         }
     }
@@ -126,9 +126,10 @@ enum InspectorGrouping: String, CaseIterable, Identifiable {
     }
 }
 
-enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
+enum SidebarItem: Hashable, Identifiable {
     case home
     case apps
+    case hosts
     case lan
     case policies
     case rules
@@ -137,13 +138,30 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
     case settings
     case module
     case scripts
+    case plugin(String)
 
-    var id: String { rawValue }
+    var id: String {
+        switch self {
+        case .home: "home"
+        case .apps: "apps"
+        case .hosts: "hosts"
+        case .lan: "lan"
+        case .policies: "policies"
+        case .rules: "rules"
+        case .profiles: "profiles"
+        case .events: "events"
+        case .settings: "settings"
+        case .module: "module"
+        case .scripts: "scripts"
+        case .plugin(let id): "plugin:\(id)"
+        }
+    }
 
     var title: String {
         switch self {
         case .home: "Home"
         case .apps: "Apps"
+        case .hosts: "Hosts"
         case .lan: "LAN"
         case .policies: "Policies"
         case .rules: "Rules"
@@ -152,6 +170,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
         case .settings: "Settings"
         case .module: "Modules"
         case .scripts: "Scripts"
+        case .plugin(let id): id
         }
     }
 
@@ -159,6 +178,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .home: "house"
         case .apps: "app"
+        case .hosts: "globe"
         case .lan: "laptopcomputer.and.iphone"
         case .policies: "arrow.triangle.branch"
         case .rules: "list.bullet.rectangle"
@@ -167,12 +187,11 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
         case .settings: "gearshape"
         case .module: "shippingbox"
         case .scripts: "flask"
+        case .plugin: "puzzlepiece.extension"
         }
     }
 
     var isEnabled: Bool { true }
-
-    var placeholderSummary: String? { nil }
 }
 
 /// Shared session for the menu-bar panel and the main console window.
@@ -198,11 +217,11 @@ public final class AppModel {
     let scripts: ScriptStore
     let scriptScheduler: ScriptScheduler
     let modules: ModuleStore
-    let networkLink: NetworkLinkMonitor
-    var geoStatus: GeoAssetStore.Status = GeoAssetStore.inspectStatus()
-    var isRefreshingGeo = false
-    var geoRefreshSummary: String?
-    var alwaysOnEnabled = false {
+    public let networkLink: NetworkLinkMonitor
+    public var geoStatus: GeoAssetStore.Status = GeoAssetStore.inspectStatus()
+    public var isRefreshingGeo = false
+    public var geoRefreshSummary: String?
+    public var alwaysOnEnabled = false {
         didSet {
             guard alwaysOnEnabled != oldValue else { return }
             let enabled = alwaysOnEnabled
@@ -214,9 +233,9 @@ public final class AppModel {
     /// UDP query time against the physical resolver (not FakeIP).
     var dnsLatency: Double?
     var isMeasuringPathLatency = false
-    private let mixedPortRuntime = SystemProxyRuntime()
+    private let mixedPortRuntime: SystemProxyRuntime
 
-    var eventsLogLevel: TunnelLog.Level = .info {
+    public var eventsLogLevel: TunnelLog.Level = .info {
         didSet {
             guard eventsLogLevel != oldValue else { return }
             TunnelLog.minimumLevel = eventsLogLevel
@@ -227,7 +246,7 @@ public final class AppModel {
     /// and proven addresses, not the profile's DNS alone. `DNSPreferenceStore`
     /// owns the stored value so the Packet Tunnel and mixed-port engines read
     /// the same one.
-    var overrideDNSEnabled = false {
+    public var overrideDNSEnabled = false {
         didSet {
             guard overrideDNSEnabled != oldValue else { return }
             saveDNSPreferences(reason: "override DNS \(overrideDNSEnabled ? "on" : "off")")
@@ -235,7 +254,7 @@ public final class AppModel {
     }
     /// Global user-defined domain patterns that skip FakeIP and receive real
     /// IP addresses (`DNSPreferenceStore`).
-    var fakeIPFilters: [String] = [] {
+    public var fakeIPFilters: [String] = [] {
         didSet {
             guard fakeIPFilters != oldValue else { return }
             saveDNSPreferences(reason: "fake-ip-filter updated")
@@ -257,7 +276,7 @@ public final class AppModel {
     /// Settings switch (experimental): TUN takes the default route, so apps
     /// that dial IP addresses are captured too. `CapturePreferenceStore`
     /// owns the stored value; the tunnel reads it when it starts.
-    var captureAllTrafficEnabled = false {
+    public var captureAllTrafficEnabled = false {
         didSet {
             guard captureAllTrafficEnabled != oldValue else { return }
             do {
@@ -372,7 +391,7 @@ public final class AppModel {
         }
     }
 
-    var tunModeEnabled: Bool {
+    public var tunModeEnabled: Bool {
         didSet {
             guard tunModeEnabled != oldValue else { return }
             UserDefaults.standard.set(tunModeEnabled, forKey: DefaultsKey.tunModeEnabled)
@@ -388,7 +407,7 @@ public final class AppModel {
         }
     }
 
-    var menuBarConnectedStyle: MenuBarConnectedStyle {
+    public var menuBarConnectedStyle: MenuBarConnectedStyle {
         didSet {
             guard menuBarConnectedStyle != oldValue else { return }
             UserDefaults.standard.set(menuBarConnectedStyle.rawValue, forKey: DefaultsKey.menuBarConnectedStyle)
@@ -396,7 +415,7 @@ public final class AppModel {
     }
 
     /// Settings switch for the upload / download rates beside the status icon.
-    var menuBarSpeedEnabled: Bool {
+    public var menuBarSpeedEnabled: Bool {
         didSet {
             guard menuBarSpeedEnabled != oldValue else { return }
             UserDefaults.standard.set(menuBarSpeedEnabled, forKey: DefaultsKey.menuBarSpeedEnabled)
@@ -405,7 +424,7 @@ public final class AppModel {
 
     /// Settings switch for anonymous usage analytics. `Analytics` owns the
     /// stored value.
-    var analyticsEnabled: Bool {
+    public var analyticsEnabled: Bool {
         didSet {
             guard analyticsEnabled != oldValue else { return }
             hostConfiguration.analytics?.setEnabled(analyticsEnabled)
@@ -446,8 +465,10 @@ public final class AppModel {
     @ObservationIgnored
     private var providerStamp: Date?
 
-    public init(configuration: MacHostConfiguration = .community, preview: Bool = false) {
+    public init(configuration: MacHostConfiguration? = nil, preview: Bool = false) {
+        let configuration = configuration ?? .community
         self.hostConfiguration = configuration
+        self.mixedPortRuntime = SystemProxyRuntime(enableAttribution: configuration.capabilities.supportsProcessAttribution)
         self.networkLink = NetworkLinkMonitor(supportsLocationSSID: configuration.capabilities.supportsLocationSSID)
         self.inspectorGrouping = configuration.capabilities.supportsProcessAttribution ? .app : .host
         if preview {
@@ -491,9 +512,9 @@ public final class AppModel {
                 // One kit for the app and the root tunnel, which cannot read an
                 // App Group container.
                 TunnelLog.bind(kitRoot: TunnelRuntimeStore.runtimeKitRoot())
-                // Open-core Developer ID system extension: sendProviderMessage is
-                // unreliable, so ask it over XPC. iOS / Pro leave the Kit default
-                // (.providerMessage).
+                // Developer ID system extension: sendProviderMessage is
+                // unreliable, so ask it over XPC. App Extension builds leave
+                // the Kit default (.providerMessage).
                 VPNManager.metricsChannel = .xpc
             } else {
                 VPNManager.metricsChannel = .providerMessage
@@ -824,6 +845,32 @@ public final class AppModel {
         scheduleReload(reason: "overlay saved")
     }
 
+    /// Validates and saves one or more manual overlay nodes on the active
+    /// profile (creating a minimal `"My Nodes"` profile first if none exists).
+    @discardableResult
+    func upsertOverlayNodes(_ nodes: [OverlayNode]) throws -> [OverlayNode] {
+        let hadProfile = dashboard.profiles.activeProfile != nil
+        let saved = try dashboard.profiles.upsertOverlayNodes(nodes)
+        if !hadProfile {
+            didChangeActiveProfile()
+        } else {
+            scheduleReload(reason: "overlay nodes saved")
+        }
+        return saved
+    }
+
+    /// Removes a manual overlay node from the active profile and reloads.
+    func removeOverlayNode(id: UUID) {
+        do {
+            try dashboard.profiles.removeOverlayNode(id: id)
+        } catch {
+            TunnelLog.write(.error, "overlay node delete failed: \(error.localizedDescription)")
+            dashboard.profiles.recordError(error)
+            return
+        }
+        scheduleReload(reason: "overlay node removed")
+    }
+
     /// Re-parses the active profile catalog and reloads the live tunnel /
     /// mixed-port engine without switching profiles.
     func reloadActiveProfile() {
@@ -881,7 +928,7 @@ public final class AppModel {
 
     /// Forgets cached DNS answers and restarts a live engine so node
     /// hostnames are resolved again.
-    func clearDNSCache() {
+    public func clearDNSCache() {
         dnsCacheClearPending = true
         scheduleReload(reason: "DNS cache clear requested")
     }
@@ -1176,11 +1223,11 @@ public final class AppModel {
         hostConfiguration.analytics?.updateProxyState(tun, systemProxy)
     }
 
-    func reloadGeoStatus() {
+    public func reloadGeoStatus() {
         geoStatus = GeoAssetStore.inspectStatus()
     }
 
-    func refreshGeoAssets() async {
+    public func refreshGeoAssets() async {
         guard !isRefreshingGeo else { return }
         isRefreshingGeo = true
         geoRefreshSummary = nil
@@ -1320,6 +1367,14 @@ extension AppModel {
     func presentInspectorForApp(key: String?, using openWindow: OpenWindowAction) {
         inspectorGrouping = .app
         inspectorSelectedGroup = key ?? ""
+        inspectorFilter = ""
+        presentInspector(using: openWindow)
+    }
+
+    /// Opens Inspector grouped by Host. `host` is a hostname; nil shows All Hosts.
+    public func presentInspectorForHost(host: String?, using openWindow: OpenWindowAction) {
+        inspectorGrouping = .host
+        inspectorSelectedGroup = host ?? ""
         inspectorFilter = ""
         presentInspector(using: openWindow)
     }

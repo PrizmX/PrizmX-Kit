@@ -7,14 +7,14 @@ import SystemConfiguration
 import CoreWLAN
 #endif
 
-nonisolated enum NetworkLinkKind: Equatable {
+public nonisolated enum NetworkLinkKind: Equatable, Sendable {
     case offline
     case wifi
     case ethernet
     case hotspot
     case other
 
-    var systemImage: String {
+    public var systemImage: String {
         switch self {
         case .offline: "wifi.slash"
         case .wifi: "wifi"
@@ -32,9 +32,9 @@ nonisolated enum NetworkLinkKind: Equatable {
 /// asked for only when the user clicks the Network fact on Home.
 @MainActor
 @Observable
-final class NetworkLinkMonitor: NSObject, CLLocationManagerDelegate {
-    private(set) var title = "—"
-    private(set) var kind: NetworkLinkKind = .other
+public final class NetworkLinkMonitor: NSObject, CLLocationManagerDelegate {
+    public private(set) var title = "—"
+    public private(set) var kind: NetworkLinkKind = .other
     /// Primary interface IPv4, for the LAN widget listen address.
     private(set) var lanIPv4 = "—"
     /// On Wi-Fi and Location was never asked: the SSID can be unlocked.
@@ -64,7 +64,7 @@ final class NetworkLinkMonitor: NSObject, CLLocationManagerDelegate {
         monitor.cancel()
     }
 
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         refreshTitle()
     }
 

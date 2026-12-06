@@ -70,7 +70,7 @@ public final class VPNManager {
         return false
         #endif
     }()
-    /// Optional custom `NEOnDemandRule` list supplied by the host app.
+    /// Optional custom `NEOnDemandRule` list installed by the host app.
     /// When `nil`, falls back to the simple `alwaysOnEnabled` connect-all rule.
     public private(set) var customOnDemandRules: [NEOnDemandRule]?
     /// When `true`, `customOnDemandRules` remain armed even while disconnected
@@ -217,6 +217,11 @@ public final class VPNManager {
         }
     }
 
+    /// Runtime suppression for system On-Demand (for time-bounded or paused
+    /// sessions where the Packet Tunnel extension cannot disable On-Demand
+    /// itself). Preserves the user's saved `alwaysOnEnabled` preference.
+    public private(set) var isOnDemandSuppressed = false
+
     /// Toggles system On-Demand (Always On). While connected, applies the
     /// preference immediately; manual Disconnect temporarily disables On-Demand
     /// so iOS/macOS will not reconnect behind the user's back.
@@ -226,8 +231,15 @@ public final class VPNManager {
         await syncOnDemandPreferences(connected: status.isConnectedOrTransitioningOn)
     }
 
-    /// Installs or clears host-supplied custom On-Demand rules.
-    /// Pass `nil` to revert to `alwaysOnEnabled`.
+    /// Suppresses or restores system On-Demand without overwriting the user's
+    /// saved `alwaysOnEnabled` preference.
+    public func setOnDemandSuppressed(_ suppressed: Bool) async {
+        guard isOnDemandSuppressed != suppressed || suppressed else { return }
+        isOnDemandSuppressed = suppressed
+        await syncOnDemandPreferences(connected: status.isConnectedOrTransitioningOn)
+    }
+
+    /// Installs or clears custom On-Demand rules. Pass `nil` to revert to `alwaysOnEnabled`.
     public func setCustomOnDemandRules(
         _ rules: [NEOnDemandRule]?,
         activeWhileDisconnected: Bool = false
@@ -252,6 +264,11 @@ public final class VPNManager {
     }
 
     private func applyConfiguredOnDemand(connected: Bool, to manager: NETunnelProviderManager) {
+        if isOnDemandSuppressed {
+            manager.isOnDemandEnabled = false
+            manager.onDemandRules = nil
+            return
+        }
         if let custom = customOnDemandRules {
             if !custom.isEmpty, connected || keepCustomOnDemandWhileDisconnected {
                 manager.onDemandRules = custom
@@ -557,6 +574,7 @@ public final class VPNManager {
         } catch is CancellationError {
             wantsConnection = false
             startingTunnel = false
+            await syncOnDemandPreferences(connected: false)
             throw CancellationError()
         } catch let error as VPNError {
             wantsConnection = false
@@ -564,6 +582,7 @@ public final class VPNManager {
             reconnectTask = nil
             lastError = error.localizedDescription
             status = .error
+            await syncOnDemandPreferences(connected: false)
             TunnelLog.write(.error, "vpn start failed: \(error.localizedDescription)")
             throw error
         } catch {
@@ -572,6 +591,7 @@ public final class VPNManager {
             reconnectTask = nil
             lastError = error.localizedDescription
             status = .error
+            await syncOnDemandPreferences(connected: false)
             TunnelLog.write(.error, "vpn start failed: \(error.localizedDescription)")
             throw VPNError.startFailed(error.localizedDescription)
         }
@@ -1002,7 +1022,7 @@ extension VPNManager {
         let delays: [Duration] = [.seconds(1), .seconds(3), .seconds(8)]
         guard reconnectAttempts < delays.count else {
             if lastError == nil {
-                lastError = "Tunnel plugin stopped unexpectedly; toggle TUN to retry"
+                lastError = "Tunnel stopped unexpectedly; toggle to retry"
             }
             return
         }

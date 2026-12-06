@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import PrizmXConfig
 import PrizmXServices
+import PrizmXUIComponents
 import PrizmXUIEngine
 
 /// Full-bleed profile table, matching Rules / Policies.
@@ -124,17 +125,7 @@ struct ProfilesPane: View {
                 }
             )
         }
-        .sheet(isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            ConfirmSheet(
-                title: "Error",
-                message: errorMessage ?? "",
-                showsCancel: false,
-                onDone: { errorMessage = nil }
-            )
-        }
+        .prizmxErrorSheet(message: $errorMessage)
         .sheet(isPresented: Binding(
             get: { presentedWarnings != nil },
             set: { if !$0 { presentedWarnings = nil } }
@@ -203,7 +194,7 @@ struct ProfilesPane: View {
             }
             .width(140)
         }
-        .tableStyle(.inset)
+        .prizmxTableStyle()
         .id(store.activeProfileID)
         .contextMenu(forSelectionType: UUID.self) { ids in
             if let id = ids.first,
@@ -442,15 +433,11 @@ private struct ImportWarningsSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Some Entries Were Not Imported").font(.headline)
-                Text(summary)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
+            PrizmXSheetHeader(
+                "Some Entries Were Not Imported",
+                subtitle: summary,
+                systemImage: "exclamationmark.triangle"
+            )
             List {
                 ForEach(Self.order, id: \.self) { kind in
                     let items = warnings.filter { $0.kind == kind }
@@ -471,10 +458,12 @@ private struct ImportWarningsSheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
             .frame(minHeight: 240)
             SheetActionBar(doneTitle: "OK", onDone: onDone)
         }
         .frame(width: 560, height: 460)
+        .prizmxSheetSurface()
     }
 
     private var summary: String {
@@ -511,14 +500,17 @@ private struct ProfileNameSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.headline)
-                TextField("Name", text: $name)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(.top, 16)
-                    .padding(.bottom, 12)
-            }
-            .padding(20)
+            PrizmXSheetHeader(title, systemImage: "doc.text", showsDivider: false)
+            TextField("Name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        onDone()
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 18)
             SheetActionBar(
                 doneTitle: doneTitle,
                 doneEnabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -528,7 +520,8 @@ private struct ProfileNameSheet: View {
                     .keyboardShortcut(.cancelAction)
             }
         }
-        .frame(width: 360)
+        .frame(width: 380)
+        .prizmxSheetSurface()
         .fittedSheetPresentation()
     }
 }
@@ -543,26 +536,22 @@ private struct InstallFromURLSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Install from URL")
-                    .font(.headline)
+            PrizmXSheetHeader("Install from URL", systemImage: "link.badge.plus")
+            Form {
+                TextField("Name", text: $name, prompt: Text("Optional"))
+                TextField("Subscription URL", text: $urlString, prompt: Text(verbatim: "https://example.com/subscribe"))
+                    .textContentType(.URL)
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
-                    .padding(.top, 20)
-                Form {
-                    TextField("Name", text: $name, prompt: Text("Optional"))
-                    TextField("Subscription URL", text: $urlString, prompt: Text(verbatim: "https://example.com/subscribe"))
-                        .textContentType(.URL)
-                }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
-                if let errorMessage {
-                    Text(errorMessage)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 12)
-                }
+                    .padding(.bottom, 12)
             }
             SheetActionBar(
                 doneTitle: "Install",
@@ -574,6 +563,7 @@ private struct InstallFromURLSheet: View {
             }
         }
         .frame(minWidth: 520)
+        .prizmxSheetSurface()
     }
 }
 

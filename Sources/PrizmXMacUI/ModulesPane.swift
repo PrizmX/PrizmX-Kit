@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import PrizmXConfig
 import PrizmXServices
+import PrizmXUIComponents
 
 /// Module catalog: Surge `.sgmodule` and Stash `.stoverride` overlays
 /// applied non-destructively on top of the active profile.
@@ -22,7 +23,7 @@ struct ModulesPane: View {
                     title: "No Modules",
                     systemImage: SidebarItem.module.systemImage,
                     description: search.isEmpty
-                        ? (store.lastError ?? "Import Surge .sgmodule or Stash .stoverride modules to overlay rules, hosts, DNS filters, and cron/event scripts. MITM and URL Rewrite sections require PrizmX Pro.")
+                        ? (store.lastError ?? "Import Surge .sgmodule or Stash .stoverride modules to overlay rules, hosts, DNS filters, and cron/event scripts.")
                         : "No modules match this filter."
                 )
             } else {
@@ -81,7 +82,7 @@ struct ModulesPane: View {
                     }
                     .width(105)
                 }
-                .tableStyle(.inset)
+                .prizmxTableStyle()
                 .contextMenu(forSelectionType: ModuleRecord.ID.self) { ids in
                     if let id = ids.first, let module = store.modules.first(where: { $0.id == id }) {
                         Button(module.enabled ? "Disable" : "Enable") {
@@ -118,7 +119,13 @@ struct ModulesPane: View {
                 }
             }
         }
-        .navigationTitle("Modules - \(rows.count)")
+        .prizmxFloatingCountBadge(
+            count: rows.count,
+            total: store.modules.count,
+            singular: "module",
+            plural: "modules"
+        )
+        .prizmxListTitle("Modules", count: rows.count)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 IconControlGroup {
@@ -157,17 +164,7 @@ struct ModulesPane: View {
                 appModel.didChangeModules()
             }
         }
-        .sheet(isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            ConfirmSheet(
-                title: "Error",
-                message: errorMessage ?? "",
-                showsCancel: false,
-                onDone: { errorMessage = nil }
-            )
-        }
+        .prizmxErrorSheet(message: $errorMessage)
     }
 
     private var store: ModuleStore { appModel.modules }
@@ -267,6 +264,11 @@ private struct ModuleDetailSheet: View {
     var body: some View {
         let parsed = appModel.modules.parsed(for: module)
         VStack(spacing: 0) {
+            PrizmXSheetHeader(
+                parsed.name,
+                subtitle: parsed.format == .sgmodule ? "Surge Module (.sgmodule)" : "Stash Override (.stoverride)",
+                systemImage: "puzzlepiece.extension"
+            )
             Form {
                 Section("Overview") {
                     LabeledContent("Name", value: parsed.name)
@@ -341,7 +343,8 @@ private struct ModuleDetailSheet: View {
                 }
             }
         }
-        .frame(width: 520, height: 480)
+        .frame(width: 520, height: 500)
+        .prizmxSheetSurface()
     }
 
     private func saveAndClose() {
@@ -371,29 +374,25 @@ private struct ModuleURLImportSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Install Module from URL")
-                    .font(.headline)
+            PrizmXSheetHeader("Install Module from URL", systemImage: "puzzlepiece.extension")
+            Form {
+                TextField("Module URL", text: $urlString, prompt: Text(verbatim: "https://example.com/module.sgmodule"))
+                    .textContentType(.URL)
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            if let errorText {
+                Text(errorText)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
-                    .padding(.top, 20)
-                Form {
-                    TextField("Module URL", text: $urlString, prompt: Text(verbatim: "https://example.com/module.sgmodule"))
-                        .textContentType(.URL)
-                }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
-                if let errorText {
-                    Text(errorText)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 12)
-                }
+                    .padding(.bottom, 12)
             }
             SheetActionBar(
                 doneTitle: isInstalling ? "Installing…" : "Install",
-                doneEnabled: !isInstalling && URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)) != nil,
+                doneEnabled: !isInstalling && Self.isValidHTTPURL(urlString),
                 onDone: install
             ) {
                 Button("Cancel", action: dismiss.callAsFunction)
@@ -401,6 +400,16 @@ private struct ModuleURLImportSheet: View {
             }
         }
         .frame(minWidth: 520)
+        .prizmxSheetSurface()
+    }
+
+    private static func isValidHTTPURL(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else { return false }
+        return true
     }
 
     private func install() {

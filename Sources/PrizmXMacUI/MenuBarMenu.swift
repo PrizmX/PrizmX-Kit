@@ -27,7 +27,7 @@ final class MenuBarDropdownItems: NSObject, NSMenuDelegate {
     let policyMenu: MenuBarPolicyMenu
     private var items: [NSMenuItem] = []
 
-    private let tunItem = NSMenuItem(title: "TUN Mode", action: #selector(toggleTun), keyEquivalent: "")
+    private let tunItem: NSMenuItem
     private let proxyItem = NSMenuItem(title: "System Proxy", action: #selector(toggleProxy), keyEquivalent: "")
     private let outboundMenu = NSMenu()
     private let profileItem = NSMenuItem(title: "Profile", action: nil, keyEquivalent: "")
@@ -36,6 +36,11 @@ final class MenuBarDropdownItems: NSObject, NSMenuDelegate {
     init(appModel: AppModel) {
         self.appModel = appModel
         policyMenu = MenuBarPolicyMenu(appModel: appModel)
+        tunItem = NSMenuItem(
+            title: appModel.capabilities.supportsSystemProxy ? "TUN Mode" : "VPN Tunnel",
+            action: #selector(toggleTun),
+            keyEquivalent: ""
+        )
         super.init()
 
         for mode in OutboundMode.allCases {

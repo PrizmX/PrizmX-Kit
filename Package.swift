@@ -57,7 +57,11 @@ let package = Package(
         ),
         .target(
             name: "PrizmXUIComponents",
-            dependencies: ["PrizmXUIEngine", "PrizmXServices"]
+            dependencies: [
+                "PrizmXUIEngine",
+                "PrizmXServices",
+                .product(name: "PrizmXProtocols", package: "PrizmX-Foundation"),
+            ]
         ),
         .target(
             name: "PrizmXMacUI",

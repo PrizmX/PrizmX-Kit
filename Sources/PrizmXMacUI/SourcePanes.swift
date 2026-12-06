@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import PrizmXServices
+import PrizmXUIComponents
 
 struct AppsPane: View {
     @Environment(AppModel.self) private var appModel
@@ -101,6 +102,99 @@ struct AppsPane: View {
     private func copy(_ string: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(string, forType: .string)
+    }
+}
+
+struct HostsPane: View {
+    @Environment(AppModel.self) private var appModel
+    @Environment(\.openWindow) private var openWindow
+    @State private var search = ""
+    @State private var selectedID: String?
+    @State private var sortOrder: [KeyPathComparator<AppModel.HostRosterRow>] = [
+        KeyPathComparator(\.downloadBytes, order: .reverse)
+    ]
+
+    var body: some View {
+        let rows = displayRows
+        Group {
+            if rows.isEmpty && search.isEmpty {
+                ConsoleEmptyState(
+                    title: "No Hosts",
+                    systemImage: SidebarItem.hosts.systemImage,
+                    description: emptyDescription
+                )
+            } else {
+                NativeTable(
+                    rows: rows,
+                    columns: Self.columns,
+                    selection: $selectedID,
+                    sortOrder: $sortOrder,
+                    contextMenu: { row in
+                        [
+                            NativeTableMenuItem("Open in Inspector") {
+                                appModel.presentInspectorForHost(host: row.host, using: openWindow)
+                            },
+                            NativeTableMenuItem("Copy Host") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(row.host, forType: .string)
+                            },
+                        ]
+                    },
+                    primaryAction: { row in
+                        appModel.presentInspectorForHost(host: row.host, using: openWindow)
+                    }
+                )
+                .overlay {
+                    if rows.isEmpty {
+                        ContentUnavailableView {
+                            Label("No Hosts", systemImage: SidebarItem.hosts.systemImage)
+                        } description: {
+                            Text("No hosts match this filter.")
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Hosts")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                ToolbarSearchField(text: $search, prompt: "Search hosts")
+            }
+        }
+    }
+
+    private static let columns: [NativeTableColumn<AppModel.HostRosterRow>] = [
+        .init("host", "Host", width: 260, minWidth: 140, flexible: true, icon: { _ in
+            NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        }, sort: .by(\.host)) { $0.host },
+        .init("route", "Route", width: 150, minWidth: 90, color: { _ in .secondaryLabelColor }, sort: .by(\.lastRoute)) { $0.lastRoute },
+        .init("requests", "Requests", width: 80, font: NativeTableFont.digits, sort: .by(\.requests)) { "\($0.requests)" },
+        .init("sessions", "Active", width: 68, font: NativeTableFont.digits, sort: .by(\.sessions)) { "\($0.sessions)" },
+        .init("down", "↓", width: 80, font: NativeTableFont.digits, sort: .by(\.downloadBytes)) {
+            ByteRateFormatter.byteCount($0.downloadBytes)
+        },
+        .init("up", "↑", width: 80, font: NativeTableFont.digits, sort: .by(\.uploadBytes)) {
+            ByteRateFormatter.byteCount($0.uploadBytes)
+        },
+    ]
+
+    private var displayRows: [AppModel.HostRosterRow] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = appModel.hostRosterRows.sorted(using: sortOrder)
+        guard !query.isEmpty else { return rows }
+        return rows.filter {
+            $0.host.localizedCaseInsensitiveContains(query)
+                || $0.lastRoute.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private var emptyDescription: String {
+        if !appModel.tunModeEnabled {
+            return appModel.capabilities.supportsSystemProxy
+                ? "Turn on TUN to capture destination hosts and domains."
+                : "Turn on Tunnel to capture destination hosts and domains."
+        }
+        return "Visited domains and hosts appear here as traffic flows through the tunnel."
     }
 }
 

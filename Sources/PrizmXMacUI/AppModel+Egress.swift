@@ -1,4 +1,5 @@
 import Foundation
+import PrizmXServices
 
 // MARK: - External IP (egress) lookup
 
@@ -14,50 +15,6 @@ private func makeEgressSession() -> URLSession {
     config.timeoutIntervalForRequest = 8
     config.httpAdditionalHeaders = ["Connection": "close"]
     return URLSession(configuration: config)
-}
-
-/// On-demand lookup for the External IP popover (ipwho.is).
-public struct EgressIPInfo: Equatable, Sendable {
-    public var address: String
-    public var city: String?
-    public var region: String?
-    public var country: String?
-    public var countryCode: String?
-    public var org: String?
-    public var latitude: Double?
-    public var longitude: Double?
-    public var fetchedAt: Date
-
-    /// Regional-indicator pair for `countryCode` (`US` → 🇺🇸). Nil if unknown.
-    public var flagEmoji: String? { CountryFlag.emoji(for: countryCode) }
-
-    public var locationSummary: String {
-        let parts = [city, region, country]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        var deduped: [String] = []
-        for part in parts where !deduped.contains(part) {
-            deduped.append(part)
-        }
-        return deduped.isEmpty ? "Unknown Location" : deduped.joined(separator: ", ")
-    }
-}
-
-enum CountryFlag {
-    static func emoji(for code: String?) -> String? {
-        guard let code else { return nil }
-        let letters = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard letters.count == 2,
-              letters.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.uppercaseLetters.contains($0) })
-        else { return nil }
-        let regionalA: UInt32 = 0x1F1E6
-        var flag = ""
-        for scalar in letters.unicodeScalars {
-            guard let tile = Unicode.Scalar(regionalA + (scalar.value - 65)) else { return nil }
-            flag.unicodeScalars.append(tile)
-        }
-        return flag
-    }
 }
 
 private struct IPWhoResponse: Decodable {

@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
 import PrizmXServices
+import PrizmXUIComponents
 
 /// Tunnel runtime events (App Group `logs/tunnel.log`), oldest first.
 /// Per-flow request data belongs to the Inspector, not this log.
 struct EventsPane: View {
+    @Environment(\.prizmxSurfaceTheme) private var surfaceTheme
     // Populated by the first `refresh()` — reading the log synchronously here
     // would block the main actor while the pane appears.
     @State private var lines: [String] = []
@@ -58,12 +60,7 @@ struct EventsPane: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .controlBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.35), lineWidth: 1)
-            )
+            .modifier(EventsLogSurfaceModifier(decorator: surfaceTheme.logSurface))
             .overlay {
                 if lines.isEmpty {
                     ConsoleEmptyState(
@@ -163,6 +160,24 @@ private struct ScrollTailTrackingModifier: ViewModifier {
                 }
         } else {
             content
+        }
+    }
+}
+
+private struct EventsLogSurfaceModifier: ViewModifier {
+    var decorator: (@MainActor (AnyView) -> AnyView)?
+
+    func body(content: Content) -> some View {
+        if let decorator {
+            decorator(AnyView(content))
+        } else {
+            content
+                .background(Color(nsColor: .controlBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.35), lineWidth: 1)
+                )
         }
     }
 }

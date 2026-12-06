@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import PrizmXScripts
 import PrizmXServices
+import PrizmXUIComponents
 
 /// Lightweight script runtime manager: runs bundled system scripts and user
 /// `.js` scripts (imported locally or from URL) with no built-in code editor.
@@ -78,7 +79,7 @@ struct ScriptsPane: View {
                         }
                         .width(165)
                     }
-                    .tableStyle(.inset)
+                    .prizmxTableStyle()
                     .contextMenu(forSelectionType: ScriptRecord.ID.self) { ids in
                         if let id = ids.first, let script = allScripts.first(where: { $0.id == id }) {
                             Button("Test") { runScript(script) }
@@ -116,13 +117,19 @@ struct ScriptsPane: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .prizmxFloatingCountBadge(
+                count: rows.count,
+                total: allScripts.count,
+                singular: "script",
+                plural: "scripts"
+            )
 
             if showOutputDrawer, let summary = activeRunSummary {
                 Divider()
                 outputDrawer(summary)
             }
         }
-        .navigationTitle("Scripts - \(rows.count)")
+        .prizmxListTitle("Scripts", count: rows.count)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 IconControlGroup {
@@ -167,17 +174,7 @@ struct ScriptsPane: View {
                 selectedID = installed.id
             }
         }
-        .sheet(isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            ConfirmSheet(
-                title: "Error",
-                message: errorMessage ?? "",
-                showsCancel: false,
-                onDone: { errorMessage = nil }
-            )
-        }
+        .prizmxErrorSheet(message: $errorMessage)
     }
 
     private var store: ScriptStore { appModel.scripts }
@@ -404,39 +401,34 @@ private struct ScriptConfigSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Configure Script")
-                    .font(.headline)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 20)
-                Form {
-                    TextField("Name", text: $name, prompt: Text("Script name"))
-                    Picker("Type", selection: $kind) {
-                        ForEach(ScriptRecord.Kind.allCases) { item in
-                            Text(item.title).tag(item)
-                        }
+            PrizmXSheetHeader("Configure Script", systemImage: "function")
+            Form {
+                TextField("Name", text: $name, prompt: Text("Script name"))
+                Picker("Type", selection: $kind) {
+                    ForEach(ScriptRecord.Kind.allCases) { item in
+                        Text(item.title).tag(item)
                     }
-                    if kind.requiresMITM {
-                        Text("HTTP request/response hooks require MITM (planned for PrizmX Pro).")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if kind.showsMatch {
-                        TextField(kind.matchPrompt, text: $pattern)
-                            .font(.body.monospaced())
-                        if let cronValidationError {
-                            Text(cronValidationError)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                    TextField("Argument", text: $argument, prompt: Text("Optional $argument"))
-                    TextField("Timeout (s)", value: $timeout, format: .number)
-                    Toggle("Enabled", isOn: $enabled)
                 }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
+                if kind.requiresMITM {
+                    Text("HTTP request/response hooks require TLS MITM support.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if kind.showsMatch {
+                    TextField(kind.matchPrompt, text: $pattern)
+                        .font(.body.monospaced())
+                    if let cronValidationError {
+                        Text(cronValidationError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+                TextField("Argument", text: $argument, prompt: Text("Optional $argument"))
+                TextField("Timeout (s)", value: $timeout, format: .number)
+                Toggle("Enabled", isOn: $enabled)
             }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
             SheetActionBar(
                 doneTitle: "Save",
                 doneEnabled: canSave,
@@ -447,6 +439,7 @@ private struct ScriptConfigSheet: View {
             }
         }
         .frame(minWidth: 520)
+        .prizmxSheetSurface()
     }
 
     private func save() {
@@ -477,40 +470,36 @@ private struct ScriptURLImportSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Install Script from URL")
-                    .font(.headline)
+            PrizmXSheetHeader("Install Script from URL", systemImage: "function")
+            Form {
+                TextField("Script URL", text: $urlString, prompt: Text(verbatim: "https://example.com/script.js"))
+                    .textContentType(.URL)
+                TextField("Name", text: $name, prompt: Text("Optional"))
+                Picker("Type", selection: $kind) {
+                    ForEach(ScriptRecord.Kind.allCases) { item in
+                        Text(item.title).tag(item)
+                    }
+                }
+                if kind.showsMatch {
+                    TextField(kind.matchPrompt, text: $pattern)
+                        .font(.body.monospaced())
+                }
+                TextField("Argument", text: $argument, prompt: Text("Optional $argument"))
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            if let errorText {
+                Text(errorText)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
-                    .padding(.top, 20)
-                Form {
-                    TextField("Script URL", text: $urlString, prompt: Text(verbatim: "https://example.com/script.js"))
-                        .textContentType(.URL)
-                    TextField("Name", text: $name, prompt: Text("Optional"))
-                    Picker("Type", selection: $kind) {
-                        ForEach(ScriptRecord.Kind.allCases) { item in
-                            Text(item.title).tag(item)
-                        }
-                    }
-                    if kind.showsMatch {
-                        TextField(kind.matchPrompt, text: $pattern)
-                            .font(.body.monospaced())
-                    }
-                    TextField("Argument", text: $argument, prompt: Text("Optional $argument"))
-                }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
-                if let errorText {
-                    Text(errorText)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 12)
-                }
+                    .padding(.bottom, 12)
             }
             SheetActionBar(
                 doneTitle: isInstalling ? "Installing…" : "Install",
-                doneEnabled: !isInstalling && URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)) != nil,
+                doneEnabled: !isInstalling && Self.isValidHTTPURL(urlString),
                 onDone: install
             ) {
                 Button("Cancel", action: dismiss.callAsFunction)
@@ -518,6 +507,16 @@ private struct ScriptURLImportSheet: View {
             }
         }
         .frame(minWidth: 520)
+        .prizmxSheetSurface()
+    }
+
+    private static func isValidHTTPURL(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else { return false }
+        return true
     }
 
     private func install() {

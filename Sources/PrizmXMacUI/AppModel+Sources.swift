@@ -14,6 +14,16 @@ extension AppModel {
         var bytesPerSecond: Double
     }
 
+    struct HostRosterRow: Identifiable, Hashable {
+        var id: String
+        var host: String
+        var sessions: Int
+        var requests: Int
+        var downloadBytes: UInt64
+        var uploadBytes: UInt64
+        var lastRoute: String
+    }
+
     struct LANClientRow: Identifiable, Hashable {
         var id: String
         var name: String
@@ -70,6 +80,39 @@ extension AppModel {
                 downloadBytes: bytes?.down ?? flowDown[key] ?? 0,
                 uploadBytes: bytes?.up ?? flowUp[key] ?? 0,
                 bytesPerSecond: appByteRates[key] ?? 0
+            )
+        }
+    }
+
+    /// Destinations (domains / IPs) observed this session when process attribution is unavailable.
+    var hostRosterRows: [HostRosterRow] {
+        var sessions: [String: Int] = [:]
+        var requests: [String: Int] = [:]
+        var up: [String: UInt64] = [:]
+        var down: [String: UInt64] = [:]
+        var routes: [String: String] = [:]
+
+        for flow in inspectorFlows {
+            let host = flow.endpoint.host.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !host.isEmpty else { continue }
+            requests[host, default: 0] += 1
+            up[host, default: 0] &+= flow.uplinkBytes
+            down[host, default: 0] &+= flow.downlinkBytes
+            if !flow.closed {
+                sessions[host, default: 0] += 1
+            }
+            routes[host] = flow.route.description
+        }
+
+        return requests.keys.map { host in
+            HostRosterRow(
+                id: host,
+                host: host,
+                sessions: sessions[host] ?? 0,
+                requests: requests[host] ?? 0,
+                downloadBytes: down[host] ?? 0,
+                uploadBytes: up[host] ?? 0,
+                lastRoute: routes[host] ?? "—"
             )
         }
     }

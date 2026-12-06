@@ -9,15 +9,17 @@ import PrizmXUIEngine
 struct HomePane: View {
     @Environment(AppModel.self) private var appModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.prizmxSurfaceTheme) private var surfaceTheme
     @State private var layout = HomeWidgetLayout()
     @State private var dropTarget: HomeWidgetID?
-    @State private var unit = WidgetGrid.minUnit
-    @State private var boardWidth = WidgetGrid.boardWidth(unit: WidgetGrid.minUnit)
-    @State private var widthSettleTask: Task<Void, Never>?
     @AppStorage("homeTrafficScope") private var trafficScopeRaw = TrafficScope.today.rawValue
     @AppStorage("homeTrafficRankScope") private var rankScopeRaw = TrafficRankScope.app.rawValue
     @AppStorage("homeDidShowReorderTip") private var didShowReorderTip = false
     @State private var showsEgressInfo = false
+    @State private var showsCustomizeSheet = false
+    @State private var showsDNSCacheSheet = false
+    @State private var dnsCacheStats = DNSCacheSummary()
+    @State private var isRefreshingDNSCache = false
     @State private var heldInputs = HeldInputs()
 
     /// Last values of the widgets fed every second. While no window can show
@@ -54,49 +56,111 @@ struct HomePane: View {
 
     @ViewBuilder
     private var board: some View {
-        let placed = layout.packed(includeExitLocation: appModel.plugins.exitLocationWidget != nil)
+        let supportsCustomize = appModel.plugins.homeCustomizeSheet != nil
+        let customWidgets = appModel.plugins.customHomeWidgets
+        let placed = layout.packed(customWidgets: customWidgets, respectsHidden: supportsCustomize)
         let rows = placed.map { $0.row + $0.size.rows }.max() ?? 0
+        let showsDNSCacheCard = supportsCustomize && layout.isVisible(.dnsCache)
 
-        VStack(alignment: .leading, spacing: WidgetGrid.spacing) {
-            headerFacts(unit: unit)
-                .frame(width: boardWidth, alignment: .leading)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 20)
-            if !didShowReorderTip {
-                reorderTip
+        GeometryReader { geo in
+            let availableWidth = max(0, geo.size.width - WidgetGrid.horizontalMargin * 2)
+            let unit = WidgetGrid.unit(for: availableWidth)
+            let boardWidth = WidgetGrid.boardWidth(unit: unit)
+
+            VStack(alignment: .leading, spacing: WidgetGrid.spacing) {
+                if let headerBar = appModel.plugins.homeHeaderBar {
+                    headerBar(appModel, layout) {
+                        showsCustomizeSheet = true
+                    }
                     .frame(width: boardWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: WidgetGrid.spacing) {
-                    ZStack(alignment: .topLeading) {
-                        ForEach(placed) { item in
-                            placedCard(item, unit: unit)
+                    .padding(.top, 18)
+                } else {
+                    headerFacts(unit: unit)
+                        .frame(width: boardWidth, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 20)
+                }
+                if !didShowReorderTip {
+                    reorderTip
+                        .frame(width: boardWidth, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: WidgetGrid.spacing) {
+                        if placed.isEmpty {
+                            let emptyCard = VStack(spacing: 12) {
+                                Image(systemName: "square.grid.2x2")
+                                    .font(.largeTitle)
+                                    .foregroundStyle(.secondary)
+                                Text("All Home widgets are hidden")
+                                    .font(.headline)
+                                if supportsCustomize {
+                                    Button("Customize Widgets…") {
+                                        showsCustomizeSheet = true
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                }
+                            }
+                            .frame(width: boardWidth, height: 220)
+
+                            if let decorate = surfaceTheme.cardSurface {
+                                decorate(AnyView(emptyCard), surfaceTheme.cardCornerRadius, false)
+                            } else {
+                                emptyCard
+                                    .background(WidgetChrome.fill, in: WidgetChrome.shape)
+                            }
+                        } else {
+                            ZStack(alignment: .topLeading) {
+                                ForEach(placed) { item in
+                                    placedCard(item, unit: unit)
+                                }
+                            }
+                            .environment(\.widgetUnit, unit)
+                            .frame(
+                                width: boardWidth,
+                                height: WidgetGrid.boardHeight(rows: rows, unit: unit),
+                                alignment: .topLeading
+                            )
                         }
                     }
-                    .environment(\.widgetUnit, unit)
-                    .frame(
-                        width: boardWidth,
-                        height: WidgetGrid.boardHeight(rows: rows, unit: unit),
-                        alignment: .topLeading
-                    )
+                    .frame(width: boardWidth)
+                    .padding(.bottom, WidgetGrid.horizontalMargin)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(width: boardWidth)
-                .padding(.bottom, 20)
-                .frame(maxWidth: .infinity)
+                .scrollContentBackground(.hidden)
             }
-            .scrollContentBackground(.hidden)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
-            settleBoard(for: width)
+        .onAppear {
+            layout.applyDefaultsIfNeeded(
+                customWidgets: customWidgets,
+                defaultHidden: appModel.plugins.defaultHiddenHomeWidgets
+            )
+        }
+        .sheet(isPresented: $showsCustomizeSheet) {
+            if let customizeSheet = appModel.plugins.homeCustomizeSheet {
+                customizeSheet(layout, customWidgets)
+                    .frame(minWidth: 460, minHeight: 500)
+            }
+        }
+        .sheet(isPresented: $showsDNSCacheSheet) {
+            DNSCacheSheet()
         }
         .navigationTitle("Home")
         .task {
-            await appModel.refreshPathLatency()
-            await appModel.refreshEgress()
+            layout.applyDefaultsIfNeeded(
+                customWidgets: customWidgets,
+                defaultHidden: appModel.plugins.defaultHiddenHomeWidgets
+            )
+            let dnsVisible = supportsCustomize && layout.isVisible(.dnsCache)
+            async let latencyTask: Void = appModel.refreshPathLatency()
+            async let egressTask: Void = appModel.refreshEgress()
+            if dnsVisible {
+                await refreshDNSCacheStats()
+            }
+            _ = await (latencyTask, egressTask)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(15 * 60))
                 guard !Task.isCancelled else { return }
@@ -108,34 +172,19 @@ struct HomePane: View {
         // route change and double-queried).
         .onChange(of: appModel.dashboard.status) {
             appModel.scheduleEgressRefresh()
+            if showsDNSCacheCard {
+                Task { await refreshDNSCacheStats() }
+            }
         }
-    }
-
-    /// Sidebar expand/collapse changes width every frame. Rebuilding the
-    /// widget grid on each tick is what hitchs the split animation.
-    private func settleBoard(for width: CGFloat) {
-        let nextUnit = WidgetGrid.unit(for: width - 40)
-        let nextBoard = WidgetGrid.boardWidth(unit: nextUnit)
-        if abs(nextUnit - unit) < 0.5 { return }
-        if widthSettleTask == nil, unit == WidgetGrid.minUnit {
-            applyBoard(unit: nextUnit, width: nextBoard)
-            return
+        .onChange(of: showsDNSCacheCard) { _, visible in
+            if visible {
+                Task { await refreshDNSCacheStats() }
+            }
         }
-        widthSettleTask?.cancel()
-        widthSettleTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(280))
-            guard !Task.isCancelled else { return }
-            applyBoard(unit: nextUnit, width: nextBoard)
-            widthSettleTask = nil
-        }
-    }
-
-    private func applyBoard(unit nextUnit: CGFloat, width nextBoard: CGFloat) {
-        var transaction = Transaction()
-        transaction.animation = nil
-        withTransaction(transaction) {
-            unit = nextUnit
-            boardWidth = nextBoard
+        .onChange(of: showsDNSCacheSheet) { _, open in
+            if !open, showsDNSCacheCard {
+                Task { await refreshDNSCacheStats() }
+            }
         }
     }
 
@@ -151,9 +200,10 @@ struct HomePane: View {
             .contentShape(Rectangle())
             .draggable(item.id.rawValue)
             .dropDestination(for: String.self) { items, _ in
-                guard let raw = items.first, let dragged = HomeWidgetID(rawValue: raw) else {
+                guard let raw = items.first else {
                     return false
                 }
+                let dragged = HomeWidgetID(rawValue: raw)
                 layout.move(dragged, onto: item.id)
                 didShowReorderTip = true
                 return true
@@ -164,6 +214,26 @@ struct HomePane: View {
                 x: CGFloat(item.column) * (unit + WidgetGrid.spacing),
                 y: CGFloat(item.row) * (unit + WidgetGrid.spacing)
             )
+            .contextMenu {
+                if appModel.plugins.homeCustomizeSheet != nil {
+                    let widgetTitle: String = {
+                        if case .custom(let customID) = item.id,
+                           let custom = appModel.plugins.customHomeWidget(for: customID) {
+                            return custom.title
+                        }
+                        return item.id.title
+                    }()
+                    Button("Hide \"\(widgetTitle)\"") {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            layout.hide(item.id)
+                        }
+                    }
+                    Divider()
+                    Button("Customize Widgets…") {
+                        showsCustomizeSheet = true
+                    }
+                }
+            }
     }
 
     // MARK: - Facts header
@@ -280,18 +350,21 @@ struct HomePane: View {
         @Bindable var model = appModel
         switch id {
         case .outbound: outboundWidget
-        case .exitLocation:
-            if let builder = appModel.plugins.exitLocationWidget {
-                builder(appModel)
+        case .custom(let customID):
+            if let widget = appModel.plugins.customHomeWidget(for: customID) {
+                widget.makeView(appModel)
             }
         case .takeover:
             TakeoverCard(
+                headerTitle: appModel.capabilities.supportsSystemProxy ? "Takeover" : "Tunnel Control",
                 headline: takeoverHeadline,
                 // The session clock's TimelineView only ticks while a window
                 // can actually show it.
                 startedAt: appModel.isVPNOn && appModel.anyWindowVisible ? appModel.sessionStartedAt : nil,
                 proxyIsOn: appModel.capabilities.supportsSystemProxy ? $model.systemProxyEnabled : nil,
-                tunIsOn: $model.tunModeEnabled
+                tunIsOn: $model.tunModeEnabled,
+                tunTitle: appModel.capabilities.supportsSystemProxy ? "TUN" : "VPN Tunnel",
+                tunSubtitle: appModel.capabilities.supportsSystemProxy ? "All traffic via utun" : "All traffic via Packet Tunnel"
             )
         case .subscription: profileWidget
         case .node: nodeWidget
@@ -314,6 +387,48 @@ struct HomePane: View {
         case .totalTraffic: trafficWidget
         case .ranking: rankingWidget
         case .lan: lanWidget
+        case .overrideDNS:
+            OverrideDNSCard(isOn: $model.overrideDNSEnabled)
+        case .dnsCache:
+            dnsCacheWidget
+        }
+    }
+
+    private var dnsCacheWidget: some View {
+        DNSCacheCard(
+            isConnected: appModel.isVPNOn,
+            totalCount: dnsCacheStats.total,
+            directCount: dnsCacheStats.direct,
+            proxyCount: dnsCacheStats.proxy,
+            skipCount: appModel.fakeIPFilters.count
+        ) {
+            WidgetIconButton(
+                systemImage: "arrow.clockwise",
+                help: "Refresh DNS cache",
+                enabled: appModel.isVPNOn,
+                isLoading: isRefreshingDNSCache
+            ) {
+                Task { await refreshDNSCacheStats() }
+            }
+        }
+        .onTapGesture {
+            showsDNSCacheSheet = true
+        }
+        .help("Click to inspect DNS cache")
+    }
+
+    private func refreshDNSCacheStats() async {
+        guard appModel.isVPNOn else {
+            dnsCacheStats = DNSCacheSummary()
+            return
+        }
+        guard !isRefreshingDNSCache else { return }
+        isRefreshingDNSCache = true
+        defer { isRefreshingDNSCache = false }
+        let entries = await appModel.dashboard.vpn.fetchDNSCache()
+        let next = DNSCacheSummary(entries: entries)
+        if next != dnsCacheStats {
+            dnsCacheStats = next
         }
     }
 
@@ -339,7 +454,7 @@ struct HomePane: View {
         switch (appModel.systemProxyActive, appModel.tunModeEnabled) {
         case (true, true): "Proxy + TUN"
         case (true, false): "System Proxy"
-        case (false, true): "TUN"
+        case (false, true): appModel.capabilities.supportsSystemProxy ? "TUN" : "Active"
         case (false, false): "Off"
         }
     }
