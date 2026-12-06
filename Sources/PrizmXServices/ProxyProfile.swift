@@ -6,6 +6,14 @@ public struct ProxyProfile: Identifiable, Sendable, Hashable, Codable {
         case clash
         case singbox
         case unknown
+
+        public var label: String {
+            switch self {
+            case .clash: "Clash"
+            case .singbox: "sing-box"
+            case .unknown: "Unknown"
+            }
+        }
     }
 
     public var id: UUID

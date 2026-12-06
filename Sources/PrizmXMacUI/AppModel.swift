@@ -213,7 +213,7 @@ public final class AppModel {
     public var plugins: MacHostPlugins { hostConfiguration.plugins }
     public let dashboard: DashboardViewModel
     public let nodeList: NodeListViewModel
-    let trafficLedger: TrafficLedger
+    public let trafficLedger: TrafficLedger
     let scripts: ScriptStore
     let scriptScheduler: ScriptScheduler
     let modules: ModuleStore
@@ -229,9 +229,9 @@ public final class AppModel {
         }
     }
     /// Direct internet RTT (not the selected node). `nil` before the first probe.
-    var internetLatency: Double?
+    public var internetLatency: Double?
     /// UDP query time against the physical resolver (not FakeIP).
-    var dnsLatency: Double?
+    public var dnsLatency: Double?
     var isMeasuringPathLatency = false
     private let mixedPortRuntime: SystemProxyRuntime
 
@@ -739,7 +739,7 @@ public final class AppModel {
         menuBarSpeedEnabled && menuBarSessionState != .idle
     }
 
-    var selectedNodeLatency: Double? {
+    public var selectedNodeLatency: Double? {
         guard let id = nodeList.selectedNodeID else { return nil }
         return nodeList.latencyByNodeID[id] ?? nil
     }
@@ -1551,16 +1551,6 @@ enum DockPolicy {
         app.setActivationPolicy(policy)
         if !menuBarOnly {
             app.activate()
-        }
-    }
-}
-
-extension ProxyProfile.Format {
-    var label: String {
-        switch self {
-        case .clash: "Clash"
-        case .singbox: "sing-box"
-        case .unknown: "Unknown"
         }
     }
 }

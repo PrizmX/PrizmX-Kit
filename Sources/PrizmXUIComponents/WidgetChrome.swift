@@ -36,8 +36,20 @@ public enum WidgetSize: String, Sendable, Codable {
     }
 }
 
+/// How `WidgetCard` sizes and frames itself inside its parent container.
+public enum WidgetCardPresentation: Sendable, Equatable {
+    /// Fixed pixel size derived from `widgetUnit` with its own card fill, border, and shadow.
+    case fixedGrid
+    /// Fills the enclosing container without a nested card shell.
+    case fillsContainer
+}
+
 private struct WidgetUnitKey: EnvironmentKey {
     static let defaultValue: CGFloat = 160
+}
+
+private struct WidgetCardPresentationKey: EnvironmentKey {
+    static let defaultValue: WidgetCardPresentation = .fixedGrid
 }
 
 #if canImport(AppKit)
@@ -138,6 +150,11 @@ extension EnvironmentValues {
     public var widgetUnit: CGFloat {
         get { self[WidgetUnitKey.self] }
         set { self[WidgetUnitKey.self] = newValue }
+    }
+
+    public var widgetCardPresentation: WidgetCardPresentation {
+        get { self[WidgetCardPresentationKey.self] }
+        set { self[WidgetCardPresentationKey.self] = newValue }
     }
 
     public var prizmxSurfaceTheme: PrizmXSurfaceTheme {
@@ -299,10 +316,11 @@ public enum WidgetChrome {
     }
 }
 
-/// Fixed-size card shell: uses native system chrome by default and delegates
-/// to `prizmxSurfaceTheme.cardSurface` when a host supplies a custom theme.
+/// Card shell: uses fixed grid sizing and card chrome in `.fixedGrid` mode,
+/// or expands edge-to-edge without a nested shell in `.fillsContainer` mode.
 public struct WidgetCard<Content: View>: View {
     @Environment(\.widgetUnit) private var unit
+    @Environment(\.widgetCardPresentation) private var presentation
     @Environment(\.prizmxSurfaceTheme) private var surfaceTheme
     @State private var isHovered = false
 
@@ -321,26 +339,33 @@ public struct WidgetCard<Content: View>: View {
     }
 
     public var body: some View {
-        let pixel = size.pixelSize(unit: unit, spacing: WidgetGrid.spacing)
-        let base = content()
-            .padding(padded ? WidgetChrome.padding : 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .frame(width: pixel.width, height: pixel.height)
+        switch presentation {
+        case .fillsContainer:
+            content()
+                .padding(padded ? WidgetChrome.padding : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case .fixedGrid:
+            let pixel = size.pixelSize(unit: unit, spacing: WidgetGrid.spacing)
+            let base = content()
+                .padding(padded ? WidgetChrome.padding : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(width: pixel.width, height: pixel.height)
 
-        if let decorate = surfaceTheme.cardSurface {
-            decorate(AnyView(base), surfaceTheme.cardCornerRadius, isHovered)
-                #if os(macOS)
-                .onHover { hovering in
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        isHovered = hovering
+            if let decorate = surfaceTheme.cardSurface {
+                decorate(AnyView(base), surfaceTheme.cardCornerRadius, isHovered)
+                    #if os(macOS)
+                    .onHover { hovering in
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            isHovered = hovering
+                        }
                     }
-                }
-                #endif
-        } else {
-            base
-                .clipShape(WidgetChrome.shape)
-                .background(WidgetChrome.fill, in: WidgetChrome.shape)
-                .shadow(color: WidgetChrome.cardShadow, radius: 2.5, y: 1.5)
+                    #endif
+            } else {
+                base
+                    .clipShape(WidgetChrome.shape)
+                    .background(WidgetChrome.fill, in: WidgetChrome.shape)
+                    .shadow(color: WidgetChrome.cardShadow, radius: 2.5, y: 1.5)
+            }
         }
     }
 }

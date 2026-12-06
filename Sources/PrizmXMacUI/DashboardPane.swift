@@ -533,7 +533,7 @@ struct HomePane: View {
         return ConnectionsCard(
             tcpCount: counts.tcp,
             udpCount: counts.udp,
-            processesText: "\(counts.processes)",
+            processesText: appModel.capabilities.supportsProcessAttribution ? "\(counts.processes)" : nil,
             hostsText: "\(counts.hosts)"
         )
     }

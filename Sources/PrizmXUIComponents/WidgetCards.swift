@@ -586,26 +586,61 @@ public struct OutboundCard<PickerContent: View>: View {
 
 // MARK: - Takeover
 
+/// Default switch control used by `TakeoverCard` when bound directly to a `Bool`.
+public struct TakeoverDefaultSwitch: View {
+    var title: String
+    @Binding var isOn: Bool
+
+    public var body: some View {
+        Toggle(title, isOn: $isOn)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+    }
+}
+
 /// Network takeover card: which pipes capture traffic.
 /// System Proxy → mixed-port in the main app; TUN → the Packet Tunnel.
 /// Distinct from the sidebar's Debug → Capture (HTTP recording).
-public struct TakeoverCard: View {
+public struct TakeoverCard<Control: View>: View {
+    @Environment(\.widgetCardPresentation) private var presentation
+
     public var headerTitle: String
     public var headline: String
     public var startedAt: Date?
     public var proxyIsOn: Binding<Bool>?
-    public var tunIsOn: Binding<Bool>
+    public var tunIsOn: Binding<Bool>?
     public var tunTitle: String
     public var tunSubtitle: String
+    @ViewBuilder public var control: () -> Control
 
     public init(
-        headerTitle: String = "Takeover",
+        headerTitle: String = "Tunnel Control",
         headline: String,
         startedAt: Date? = nil,
-        proxyIsOn: Binding<Bool>? = nil,
-        tunIsOn: Binding<Bool>,
-        tunTitle: String = "TUN",
-        tunSubtitle: String = "All traffic via utun"
+        tunTitle: String = "VPN Tunnel",
+        tunSubtitle: String = "All traffic via Packet Tunnel",
+        @ViewBuilder control: @escaping () -> Control
+    ) {
+        self.headerTitle = headerTitle
+        self.headline = headline
+        self.startedAt = startedAt
+        self.proxyIsOn = nil
+        self.tunIsOn = nil
+        self.tunTitle = tunTitle
+        self.tunSubtitle = tunSubtitle
+        self.control = control
+    }
+
+    fileprivate init(
+        headerTitle: String,
+        headline: String,
+        startedAt: Date?,
+        proxyIsOn: Binding<Bool>?,
+        tunIsOn: Binding<Bool>?,
+        tunTitle: String,
+        tunSubtitle: String,
+        @ViewBuilder control: @escaping () -> Control
     ) {
         self.headerTitle = headerTitle
         self.headline = headline
@@ -614,6 +649,7 @@ public struct TakeoverCard: View {
         self.tunIsOn = tunIsOn
         self.tunTitle = tunTitle
         self.tunSubtitle = tunSubtitle
+        self.control = control
     }
 
     public var body: some View {
@@ -630,7 +666,7 @@ public struct TakeoverCard: View {
                     }
                     WidgetSplitValue(value: headline)
                     Spacer(minLength: 0)
-                    if let proxyIsOn {
+                    if let proxyIsOn, let tunIsOn {
                         HStack(alignment: .top, spacing: 12) {
                             WidgetSwitchRow(
                                 title: "System Proxy",
@@ -666,10 +702,7 @@ public struct TakeoverCard: View {
                                 }
                             }
                             Spacer(minLength: 8)
-                            Toggle(tunTitle, isOn: tunIsOn)
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
+                            control()
                         }
                         .help(tunSubtitle)
                     }
@@ -681,12 +714,21 @@ public struct TakeoverCard: View {
 
     @ViewBuilder
     private var sessionClock: some View {
-        if startedAt != nil {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(Self.uptime(from: startedAt, now: context.date))
+        if let startedAt {
+            if presentation == .fillsContainer {
+                Text(startedAt, style: .timer)
                     .font(WidgetTypography.unit)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 72, alignment: .trailing)
+            } else {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(Self.uptime(from: startedAt, now: context.date))
+                        .font(WidgetTypography.unit)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
         }
     }
@@ -701,6 +743,30 @@ public struct TakeoverCard: View {
             return String(format: "%d:%02d:%02d", hours, minutes, seconds)
         }
         return String(format: "%02d:%02d", minutes, seconds)
+    }
+}
+
+extension TakeoverCard where Control == TakeoverDefaultSwitch {
+    public init(
+        headerTitle: String = "Takeover",
+        headline: String,
+        startedAt: Date? = nil,
+        proxyIsOn: Binding<Bool>? = nil,
+        tunIsOn: Binding<Bool>,
+        tunTitle: String = "TUN",
+        tunSubtitle: String = "All traffic via utun"
+    ) {
+        self.init(
+            headerTitle: headerTitle,
+            headline: headline,
+            startedAt: startedAt,
+            proxyIsOn: proxyIsOn,
+            tunIsOn: tunIsOn,
+            tunTitle: tunTitle,
+            tunSubtitle: tunSubtitle
+        ) {
+            TakeoverDefaultSwitch(title: tunTitle, isOn: tunIsOn)
+        }
     }
 }
 
@@ -991,13 +1057,13 @@ extension LatencyCard where Accessory == EmptyView {
 public struct ConnectionsCard: View {
     public var tcpCount: Int
     public var udpCount: Int
-    public var processesText: String
+    public var processesText: String?
     public var hostsText: String
 
     public init(
         tcpCount: Int,
         udpCount: Int,
-        processesText: String = "0",
+        processesText: String? = "0",
         hostsText: String = "0"
     ) {
         self.tcpCount = tcpCount
@@ -1016,10 +1082,17 @@ public struct ConnectionsCard: View {
                     WidgetProtocolSplitValue(tcp: tcpCount, udp: udpCount)
                 }
                 Spacer(minLength: 0)
-                WidgetFootRow(items: [
-                    ("Processes", processesText),
-                    ("Hosts", hostsText)
-                ])
+                if let processesText {
+                    WidgetFootRow(items: [
+                        ("Processes", processesText),
+                        ("Hosts", hostsText)
+                    ])
+                } else {
+                    WidgetFootRow(items: [
+                        ("Hosts", hostsText),
+                        ("Active", "\(tcpCount + udpCount)")
+                    ])
+                }
             }
         }
     }
@@ -1027,11 +1100,27 @@ public struct ConnectionsCard: View {
 
 // MARK: - Override DNS & DNS Cache
 
-public struct OverrideDNSCard: View {
-    @Binding public var isOn: Bool
+public struct OverrideDNSDefaultSwitch: View {
+    @Binding var isOn: Bool
 
-    public init(isOn: Binding<Bool>) {
-        self._isOn = isOn
+    public var body: some View {
+        Toggle("Override DNS", isOn: $isOn)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+    }
+}
+
+public struct OverrideDNSCard<Control: View>: View {
+    public var isOn: Bool
+    @ViewBuilder public var control: () -> Control
+
+    public init(
+        isOn: Bool,
+        @ViewBuilder control: @escaping () -> Control
+    ) {
+        self.isOn = isOn
+        self.control = control
     }
 
     public var body: some View {
@@ -1044,10 +1133,7 @@ public struct OverrideDNSCard: View {
                     HStack(alignment: .center, spacing: 6) {
                         WidgetSplitValue(value: isOn ? "On" : "Off")
                         Spacer(minLength: 4)
-                        Toggle("Override DNS", isOn: $isOn)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                        control()
                     }
                 }
                 Spacer(minLength: 0)
@@ -1056,6 +1142,14 @@ public struct OverrideDNSCard: View {
                     ("Fallback", isOn ? "Public" : "Off")
                 ])
             }
+        }
+    }
+}
+
+extension OverrideDNSCard where Control == OverrideDNSDefaultSwitch {
+    public init(isOn: Binding<Bool>) {
+        self.init(isOn: isOn.wrappedValue) {
+            OverrideDNSDefaultSwitch(isOn: isOn)
         }
     }
 }
@@ -1115,6 +1209,25 @@ public struct DNSCacheCard<Accessory: View>: View {
                 )
             }
         }
+    }
+}
+
+extension DNSCacheCard where Accessory == EmptyView {
+    public init(
+        isConnected: Bool,
+        totalCount: Int,
+        directCount: Int,
+        proxyCount: Int,
+        skipCount: Int
+    ) {
+        self.init(
+            isConnected: isConnected,
+            totalCount: totalCount,
+            directCount: directCount,
+            proxyCount: proxyCount,
+            skipCount: skipCount,
+            accessory: { EmptyView() }
+        )
     }
 }
 
