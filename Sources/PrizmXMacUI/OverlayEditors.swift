@@ -32,32 +32,27 @@ struct OverlayRuleEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(.headline)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 20)
-                Form {
-                    Picker("Type", selection: $type) {
-                        ForEach(OverlayRule.Kind.allCases) { kind in
-                            Text(kind.clashType).tag(kind)
-                        }
-                    }
-                    if type != .matchAll {
-                        TextField("Payload", text: $payload, prompt: Text(verbatim: "e.g. example.com or 192.168.0.0/16"))
-                    }
-                    Picker("Policy", selection: $policy) {
-                        ForEach(policyOptions, id: \.self) { name in
-                            Text(name).tag(name)
-                        }
-                    }
-                    if type == .geoIP || type == .ipCIDR {
-                        Toggle("no-resolve", isOn: $noResolve)
+            PrizmXSheetHeader(title, systemImage: "list.bullet.rectangle")
+            Form {
+                Picker("Type", selection: $type) {
+                    ForEach(OverlayRule.Kind.allCases) { kind in
+                        Text(kind.clashType).tag(kind)
                     }
                 }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
+                if type != .matchAll {
+                    TextField("Payload", text: $payload, prompt: Text(verbatim: "e.g. example.com or 192.168.0.0/16"))
+                }
+                Picker("Policy", selection: $policy) {
+                    ForEach(policyOptions, id: \.self) { name in
+                        Text(name).tag(name)
+                    }
+                }
+                if type == .geoIP || type == .ipCIDR {
+                    Toggle("no-resolve", isOn: $noResolve)
+                }
             }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
             SheetActionBar(
                 doneTitle: "Save",
                 doneEnabled: canSave,
@@ -68,6 +63,7 @@ struct OverlayRuleEditor: View {
             }
         }
         .frame(minWidth: 420)
+        .prizmxSheetSurface()
     }
 
     private var policyOptions: [String] {
@@ -124,32 +120,27 @@ struct OverlayGroupEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(.headline)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 20)
-                Form {
-                    TextField("Name", text: $name, prompt: Text("Group name"))
-                        .disabled(nameLocked)
-                    Picker("Mode", selection: $mode) {
-                        Text("select").tag("select")
-                        Text("url-test").tag("url-test")
-                        Text("fallback").tag("fallback")
-                        Text("load-balance").tag("load-balance")
-                    }
-                    if mode != "select" {
-                        TextField("Test URL", text: $testURL, prompt: Text(verbatim: "https://www.gstatic.com/generate_204"))
-                    }
-                    Section("Members") {
-                        ForEach(memberChoices, id: \.self) { item in
-                            Toggle(item, isOn: memberBinding(item))
-                        }
+            PrizmXSheetHeader(title, systemImage: "arrow.triangle.branch")
+            Form {
+                TextField("Name", text: $name, prompt: Text("Group name"))
+                    .disabled(nameLocked)
+                Picker("Mode", selection: $mode) {
+                    Text("select").tag("select")
+                    Text("url-test").tag("url-test")
+                    Text("fallback").tag("fallback")
+                    Text("load-balance").tag("load-balance")
+                }
+                if mode != "select" {
+                    TextField("Test URL", text: $testURL, prompt: Text(verbatim: "https://www.gstatic.com/generate_204"))
+                }
+                Section("Members") {
+                    ForEach(memberChoices, id: \.self) { item in
+                        Toggle(item, isOn: memberBinding(item))
                     }
                 }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
             }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
             SheetActionBar(
                 doneTitle: "Save",
                 doneEnabled: canSave,
@@ -160,6 +151,7 @@ struct OverlayGroupEditor: View {
             }
         }
         .frame(minWidth: 420, minHeight: 420)
+        .prizmxSheetSurface()
     }
 
     private var canSave: Bool {

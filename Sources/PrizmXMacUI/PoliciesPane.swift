@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import PrizmXConfig
 import PrizmXNodes
@@ -9,10 +10,20 @@ import PrizmXUIEngine
 struct PoliciesPane: View {
     private static let groupColumnRatio: CGFloat = 0.4
 
+    private struct QRCodeTarget: Identifiable {
+        let id = UUID()
+        let name: String
+        let protocolLabel: String
+        let uri: String
+    }
+
     @Environment(AppModel.self) private var appModel
     @State private var selectedGroupID: String?
     @State private var selectedNodeID: String?
     @State private var editor: OverlayGroup?
+    @State private var nodeEditor: OverlayNode?
+    @State private var isImportURIPresented = false
+    @State private var qrCodeTarget: QRCodeTarget?
 
     var body: some View {
         @Bindable var nodeList = appModel.nodeList
@@ -23,12 +34,25 @@ struct PoliciesPane: View {
 
         Group {
             if groups.isEmpty {
-                ConsoleEmptyState(
-                    title: "No Policies",
-                    systemImage: SidebarItem.policies.systemImage,
-                    description: appModel.dashboard.profiles.lastError
-                        ?? "Import a profile, then set it active in Profiles."
-                )
+                VStack(spacing: 16) {
+                    ConsoleEmptyState(
+                        title: "No Policies",
+                        systemImage: SidebarItem.policies.systemImage,
+                        description: appModel.dashboard.profiles.lastError
+                            ?? "Import a profile, or add a manual node directly."
+                    )
+                    HStack(spacing: 10) {
+                        Button("Add Node…", systemImage: "plus") {
+                            beginNewNode()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("Import URI / QR…", systemImage: "qrcode") {
+                            isImportURIPresented = true
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.bottom, 24)
+                }
             } else {
                 GeometryReader { geo in
                     HStack(spacing: 0) {
@@ -45,11 +69,23 @@ struct PoliciesPane: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 IconControlGroup {
-                    Button("Add Group", systemImage: "plus") {
-                        editor = OverlayGroup(name: "Local", members: ["DIRECT"])
+                    Menu {
+                        Button("Add Node…", systemImage: "server.rack") {
+                            beginNewNode()
+                        }
+                        Button("Import URI / QR Image…", systemImage: "qrcode.viewfinder") {
+                            isImportURIPresented = true
+                        }
+                        Divider()
+                        Button("Add Group…", systemImage: "folder.badge.plus") {
+                            editor = OverlayGroup(name: "Local", members: ["DIRECT"])
+                        }
+                        .disabled(appModel.dashboard.profiles.activeProfile == nil)
+                    } label: {
+                        Label("Add", systemImage: "plus")
                     }
-                    .disabled(appModel.dashboard.profiles.activeProfile == nil)
-                    .help("Add a local policy group.")
+                    .menuIndicator(.hidden)
+                    .help("Add a node or policy group.")
                     Button("Delete", systemImage: "minus") {
                         deleteSelectedOverlayGroup()
                     }
@@ -89,6 +125,47 @@ struct PoliciesPane: View {
                 upsertLocal(saved)
             }
         }
+        .sheet(item: $nodeEditor) { node in
+            OverlayNodeEditor(
+                title: overlay.nodes.contains(where: { $0.id == node.id }) ? "Edit Node" : "Add Node",
+                availableGroups: availableGroupNames,
+                initial: node
+            ) { saved in
+                _ = try appModel.upsertOverlayNodes([saved])
+                if selectedGroupID == nil {
+                    selectedGroupID = appModel.nodeList.policyGroupSections.first?.id
+                }
+            }
+        }
+        .sheet(isPresented: $isImportURIPresented) {
+            NodeURIImportSheet(
+                availableGroups: availableGroupNames,
+                defaultGroups: defaultAttachGroups,
+                onImportNodes: { nodes in
+                    _ = try appModel.upsertOverlayNodes(nodes)
+                    if selectedGroupID == nil {
+                        selectedGroupID = appModel.nodeList.policyGroupSections.first?.id
+                    }
+                },
+                onDetectedSubscriptionURL: { url in
+                    Task {
+                        do {
+                            _ = try await appModel.dashboard.profiles.installSubscription(from: url)
+                            appModel.didChangeActiveProfile()
+                        } catch {
+                            appModel.dashboard.profiles.recordError(error)
+                        }
+                    }
+                }
+            )
+        }
+        .sheet(item: $qrCodeTarget) { target in
+            NodeQRCodeSheet(
+                name: target.name,
+                protocolLabel: target.protocolLabel,
+                uri: target.uri
+            )
+        }
         .onAppear {
             nodeList.grouping = .policy
             if selectedGroupID == nil {
@@ -123,7 +200,7 @@ struct PoliciesPane: View {
                 }
             }
         }
-        .tableStyle(.inset)
+        .prizmxTableStyle()
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first {
                 Button("Edit…") { beginEdit(id) }
@@ -146,11 +223,16 @@ struct PoliciesPane: View {
                     if member.id == selectedID(in: selectedGroupID) {
                         Image(systemName: "checkmark")
                             .foregroundStyle(.tint)
-                            .frame(width: 14)
+                            .frame(width: 14, height: 14)
                     } else {
-                        Color.clear.frame(width: 14)
+                        Color.clear.frame(width: 14, height: 14)
                     }
                     Text(member.name)
+                    if isOverlayNode(member.id) {
+                        Text("Local")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             TableColumn("Type") { member in
@@ -172,13 +254,42 @@ struct PoliciesPane: View {
             }
             .width(90)
         }
-        .tableStyle(.inset)
+        .prizmxTableStyle()
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let member = members.first(where: { $0.id == id }) {
                 Button("Select") { selectMember(member) }
                     .disabled(member.isUnsupported)
                 if let node = member.node {
                     Button("Ping") { Task { await appModel.nodeList.ping(node) } }
+                    if let uri = node.shareURI {
+                        Divider()
+                        Button("Copy Share URI") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(uri, forType: .string)
+                        }
+                        Button("Show QR Code…") {
+                            qrCodeTarget = QRCodeTarget(
+                                name: node.name,
+                                protocolLabel: node.protocolConfig.displayName,
+                                uri: uri
+                            )
+                        }
+                    }
+                    Divider()
+                    if let local = overlay.nodes.first(where: { $0.name == node.id }) {
+                        Button("Edit Node…") {
+                            nodeEditor = local
+                        }
+                        Button("Delete Node", role: .destructive) {
+                            appModel.removeOverlayNode(id: local.id)
+                        }
+                    } else if let duplicate = OverlayNode(from: node, groupNames: defaultAttachGroups) {
+                        Button("Duplicate as Local Node…") {
+                            var copy = duplicate
+                            copy.name = "\(node.name) Copy"
+                            nodeEditor = copy
+                        }
+                    }
                 }
             }
         } primaryAction: { ids in
@@ -222,6 +333,24 @@ struct PoliciesPane: View {
     }
 
     private var overlay: ProfileOverlay { appModel.dashboard.profiles.overlay }
+
+    private var availableGroupNames: [String] {
+        let names = appModel.nodeList.policyGroupSections.map(\.id)
+        return names.isEmpty ? ["Proxy"] : names
+    }
+
+    private var defaultAttachGroups: [String] {
+        if let selectedGroupID { return [selectedGroupID] }
+        return appModel.dashboard.profiles.defaultTargetGroupNames
+    }
+
+    private func isOverlayNode(_ nodeID: String) -> Bool {
+        overlay.nodes.contains { $0.name == nodeID }
+    }
+
+    private func beginNewNode() {
+        nodeEditor = OverlayNode(groupNames: defaultAttachGroups)
+    }
 
     private var selectedOverlayGroup: OverlayGroup? {
         overlay.groups.first { $0.name == selectedGroupID }
