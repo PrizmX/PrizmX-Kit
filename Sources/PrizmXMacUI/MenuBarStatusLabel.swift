@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import PrizmXServices
 
 /// Owns the macOS status item and its native AppKit dropdown menu directly,
 /// avoiding SwiftUI `MenuBarExtra` item-array rebuilds.
@@ -85,8 +86,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             button.image = MenuBarSpeedImage.make(
                 icon: asset,
                 isTemplate: spec.isTemplate,
-                upload: appModel.dashboard.uploadSpeedString,
-                download: appModel.dashboard.downloadSpeedString
+                upload: ByteRateFormatter.compactRate(fromBytesPerSecond: appModel.dashboard.vpn.uploadBytesPerSecond),
+                download: ByteRateFormatter.compactRate(fromBytesPerSecond: appModel.dashboard.vpn.downloadBytesPerSecond)
             )
         } else if let asset = NSImage(named: spec.assetName)?.copy() as? NSImage {
             asset.isTemplate = spec.isTemplate
@@ -162,21 +163,22 @@ private struct MenuBarIconSpec {
 
 /// Status-item image: the icon with upload over download to its right.
 enum MenuBarSpeedImage {
-    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium)
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .medium)
     private static let height: CGFloat = 22
-    private static let lineHeight: CGFloat = 10.5
+    private static let lineHeight: CGFloat = 10
     private static let gap: CGFloat = 2
     private static let arrowWidth = ceil(max(width("↑"), width("↓")))
-    /// Widest string `ByteRateFormatter` can produce, so the status item keeps
-    /// one width and never nudges its menu-bar neighbours.
-    private static let valueWidth = ceil(
-        ["B/s", "KB/s", "MB/s", "GB/s"]
-            .flatMap { unit in ["1000 \(unit)", "99.9 \(unit)"] }
+    /// Reserved for up to 3 digits + compact unit (e.g. `"999M/s"`), keeping
+    /// the menu-bar item compact and steady without nudging neighbours.
+    private static let defaultValueWidth = ceil(
+        ["B/s", "K/s", "M/s", "G/s"]
+            .flatMap { unit in ["999\(unit)", "9.9\(unit)"] }
             .map { width($0) }
             .max() ?? 0
     )
 
     static func make(icon: NSImage, isTemplate: Bool, upload: String, download: String) -> NSImage {
+        let valueWidth = max(defaultValueWidth, ceil(max(width(upload), width(download))))
         let textX = icon.size.width + gap
         let size = NSSize(width: textX + arrowWidth + valueWidth, height: height)
         let image = NSImage(size: size, flipped: false) { _ in
@@ -190,8 +192,8 @@ enum MenuBarSpeedImage {
                 width: icon.size.width,
                 height: icon.size.height
             ))
-            drawLine(arrow: "↑", value: upload, x: textX, y: height / 2, color: color)
-            drawLine(arrow: "↓", value: download, x: textX, y: height / 2 - lineHeight, color: color)
+            drawLine(arrow: "↑", value: upload, x: textX, valueWidth: valueWidth, y: height / 2, color: color)
+            drawLine(arrow: "↓", value: download, x: textX, valueWidth: valueWidth, y: height / 2 - lineHeight, color: color)
             return true
         }
         image.isTemplate = isTemplate
@@ -199,7 +201,7 @@ enum MenuBarSpeedImage {
     }
 
     /// Arrow left-aligned, value right-aligned, so both columns line up.
-    private static func drawLine(arrow: String, value: String, x: CGFloat, y: CGFloat, color: NSColor) {
+    private static func drawLine(arrow: String, value: String, x: CGFloat, valueWidth: CGFloat, y: CGFloat, color: NSColor) {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         (arrow as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: attributes)
         let valueX = x + arrowWidth + valueWidth - width(value)

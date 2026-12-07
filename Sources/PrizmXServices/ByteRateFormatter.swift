@@ -7,6 +7,29 @@ public enum ByteRateFormatter: Sendable {
         return "\(parts.value) \(parts.unit)"
     }
 
+    /// Compact rate for narrow surfaces like the macOS menu bar (`"0B/s"`, `"9.8K/s"`, `"128K/s"`, `"2.4M/s"`).
+    /// Caps the numeric portion to at most 3 digits (or 2 digits + decimal point).
+    public static func compactRate(fromBytesPerSecond bytesPerSecond: Double) -> String {
+        let magnitude = max(0, bytesPerSecond)
+        switch magnitude {
+        case ..<999.5:
+            return "\(Int(magnitude.rounded()))B/s"
+        case ..<999_500:
+            return "\(compactValue(magnitude / 1_000))K/s"
+        case ..<999_500_000:
+            return "\(compactValue(magnitude / 1_000_000))M/s"
+        default:
+            return "\(compactValue(magnitude / 1_000_000_000))G/s"
+        }
+    }
+
+    private static func compactValue(_ value: Double) -> String {
+        if value >= 9.95 {
+            return String(format: "%.0f", value)
+        }
+        return String(format: "%.1f", value)
+    }
+
     public static func parts(fromBytesPerSecond bytesPerSecond: Double) -> (value: String, unit: String) {
         let magnitude = max(0, bytesPerSecond)
         switch magnitude {

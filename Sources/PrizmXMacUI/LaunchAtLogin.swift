@@ -50,10 +50,11 @@ public struct LaunchAtLoginToggle: View {
 
     private var subtitle: String {
         if let errorMessage { return errorMessage }
+        let appName = Bundle.main.appDisplayName
         if status == .requiresApproval {
-            return "Allow PrizmX in System Settings → General → Login Items."
+            return "Allow \(appName) in System Settings → General → Login Items."
         }
-        return "Start PrizmX when you log in."
+        return "Start \(appName) when you log in."
     }
 
     private func refresh() {

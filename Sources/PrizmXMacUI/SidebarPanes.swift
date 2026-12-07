@@ -191,7 +191,7 @@ struct SettingsPane: View {
                 }
                 Toggle(isOn: $appModel.menuBarOnly) {
                     Text("Menu Bar Only")
-                    Text("Hide the Dock icon and keep PrizmX in the menu bar.")
+                    Text("Hide the Dock icon and keep \(Bundle.main.appDisplayName) in the menu bar.")
                 }
             }
 

@@ -116,7 +116,7 @@ struct ProfilesPane: View {
         .sheet(isPresented: $isDeletePresented) {
             ConfirmSheet(
                 title: "Delete Profile",
-                message: "This removes the profile from PrizmX. The action cannot be undone.",
+                message: "This removes the profile from \(Bundle.main.appDisplayName). The action cannot be undone.",
                 doneTitle: "Delete",
                 onCancel: { isDeletePresented = false },
                 onDone: {

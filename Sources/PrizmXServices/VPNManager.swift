@@ -44,7 +44,14 @@ public final class VPNManager {
 
         public static var `default`: Configuration {
             let host = Bundle.main.bundleIdentifier ?? "app.prizmx.macos"
-            return Configuration(providerBundleIdentifier: "\(host).packet-tunnel")
+            let appName = (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? "PrizmX"
+            return Configuration(
+                providerBundleIdentifier: "\(host).packet-tunnel",
+                localizedDescription: appName,
+                serverAddress: appName
+            )
         }
     }
 
@@ -206,6 +213,15 @@ public final class VPNManager {
                 (manager.protocolConfiguration as? NETunnelProviderProtocol)?
                     .providerBundleIdentifier == bundleID
             }) {
+                if found.localizedDescription != configuration.localizedDescription {
+                    found.localizedDescription = configuration.localizedDescription
+                    if let proto = found.protocolConfiguration as? NETunnelProviderProtocol {
+                        proto.serverAddress = configuration.serverAddress
+                        found.protocolConfiguration = proto
+                    }
+                    try? await found.saveToPreferences()
+                    try? await found.loadFromPreferences()
+                }
                 tunnelManager = found
             } else {
                 tunnelManager = NETunnelProviderManager()

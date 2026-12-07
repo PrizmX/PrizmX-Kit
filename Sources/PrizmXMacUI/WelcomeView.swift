@@ -26,7 +26,7 @@ struct WelcomeView: View {
                         .resizable()
                         .frame(width: 56, height: 56)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Welcome to PrizmX")
+                        Text("Welcome to \(Bundle.main.appDisplayName)")
                             .font(.title.weight(.semibold))
                         Text("Route your Mac's traffic with a Clash, Surge or sing-box profile.")
                             .foregroundStyle(.secondary)
@@ -38,7 +38,7 @@ struct WelcomeView: View {
                         Label("Installed \(profile.name)", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
                         if skippedCount > 0 {
-                            Text("\(skippedCount) entries PrizmX does not support were skipped. Profiles lists them.")
+                            Text("\(skippedCount) entries \(Bundle.main.appDisplayName) does not support were skipped. Profiles lists them.")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
@@ -65,19 +65,19 @@ struct WelcomeView: View {
                     }
                 }
 
-                step(2, "Choose how traffic goes through PrizmX") {
+                step(2, "Choose how traffic goes through \(Bundle.main.appDisplayName)") {
                     if appModel.capabilities.supportsSystemProxy {
                         Toggle(isOn: $appModel.systemProxyEnabled) {
                             Text("System Proxy")
-                            Text("Apps that follow macOS proxy settings (browsers, most apps) use PrizmX.")
+                            Text("Apps that follow macOS proxy settings (browsers, most apps) use \(Bundle.main.appDisplayName).")
                         }
                     }
                     Toggle(isOn: $appModel.tunModeEnabled) {
                         Text(appModel.capabilities.supportsSystemProxy ? "TUN Mode" : "VPN Tunnel")
                         if appModel.capabilities.usesSystemExtension {
-                            Text("Also captures apps that ignore proxy settings. The first time, macOS asks you to allow the PrizmX Tunnel system extension in System Settings.")
+                            Text("Also captures apps that ignore proxy settings. The first time, macOS asks you to allow the \(Bundle.main.appDisplayName) Tunnel system extension in System Settings.")
                         } else {
-                            Text("Routes your Mac's network traffic through the PrizmX VPN tunnel. The first time, macOS asks you to allow adding the VPN configuration.")
+                            Text("Routes your Mac's network traffic through the \(Bundle.main.appDisplayName) VPN tunnel. The first time, macOS asks you to allow adding the VPN configuration.")
                         }
                     }
                 }
