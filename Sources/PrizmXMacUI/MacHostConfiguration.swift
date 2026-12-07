@@ -141,6 +141,8 @@ public struct MacHostPlugins {
     public var homeCustomizeSheet: (@MainActor (HomeWidgetLayout, [MacHostHomeWidget]) -> AnyView)?
     /// Optional custom Settings pane replacing the default native Form layout.
     public var customSettingsPane: (@MainActor (AppModel) -> AnyView)?
+    /// Optional custom split container laying out the Policies group list and member table.
+    public var policiesSplitLayout: (@MainActor (AnyView, AnyView) -> AnyView)?
     /// Optional extra rows inside Settings → General (e.g. helper setup row).
     public var settingsGeneralExtra: (@MainActor () -> AnyView)?
     /// Optional detail panel shown below the Inspector table when a row is selected.
@@ -171,6 +173,7 @@ public struct MacHostPlugins {
         homeHeaderBar: (@MainActor (AppModel, HomeWidgetLayout, @escaping () -> Void) -> AnyView)? = nil,
         homeCustomizeSheet: (@MainActor (HomeWidgetLayout, [MacHostHomeWidget]) -> AnyView)? = nil,
         customSettingsPane: (@MainActor (AppModel) -> AnyView)? = nil,
+        policiesSplitLayout: (@MainActor (AnyView, AnyView) -> AnyView)? = nil,
         settingsGeneralExtra: (@MainActor () -> AnyView)? = nil,
         inspectorDetailPanel: (@MainActor (InspectorRequest, AppModel) -> AnyView)? = nil,
         inspectorToolbarExtra: (@MainActor (AppModel) -> AnyView)? = nil,
@@ -182,6 +185,7 @@ public struct MacHostPlugins {
         self.homeHeaderBar = homeHeaderBar
         self.homeCustomizeSheet = homeCustomizeSheet
         self.customSettingsPane = customSettingsPane
+        self.policiesSplitLayout = policiesSplitLayout
         self.settingsGeneralExtra = settingsGeneralExtra
         self.inspectorDetailPanel = inspectorDetailPanel
         self.inspectorToolbarExtra = inspectorToolbarExtra

@@ -53,6 +53,8 @@ struct PoliciesPane: View {
                     }
                     .padding(.bottom, 24)
                 }
+            } else if let splitLayout = appModel.hostConfiguration.plugins.policiesSplitLayout {
+                splitLayout(AnyView(groupList(groups)), AnyView(memberTable(groups)))
             } else {
                 GeometryReader { geo in
                     HStack(spacing: 0) {
