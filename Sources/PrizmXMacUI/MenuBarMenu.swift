@@ -5,13 +5,24 @@ import PrizmXServices
 import PrizmXUIComponents
 import PrizmXUIEngine
 
+/// Hosting view that pins its enclosing `NSMenu` window to the originating Space
+/// (while allowing fullscreen Spaces) instead of AppKit's default
+/// `[.canJoinAllSpaces, .stationary]`, preventing Space-switch flicker.
+private final class MenuBarTrafficHostingView<Content: View>: NSHostingView<Content> {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        window.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
+    }
+}
+
 /// The live chart row hosted inside an `NSMenuItem`.
 enum MenuBarTrafficItem {
     private static let width: CGFloat = 300
 
     static func make(appModel: AppModel) -> NSMenuItem {
         let item = NSMenuItem()
-        let host = NSHostingView(rootView: MenuBarTrafficChart().environment(appModel))
+        let host = MenuBarTrafficHostingView(rootView: MenuBarTrafficChart().environment(appModel))
         host.frame.size = NSSize(width: width, height: host.fittingSize.height)
         host.autoresizingMask = [.width]
         item.view = host
@@ -70,7 +81,7 @@ final class MenuBarDropdownItems: NSObject, NSMenuDelegate {
             Self.command("Inspector…", "i", #selector(openInspector)),
             Self.command("Settings…", ",", #selector(openSettings)),
             .separator(),
-            Self.command("Quit PrizmX", "q", #selector(quit)),
+            Self.command("Quit \(Bundle.main.appDisplayName)", "q", #selector(quit)),
         ])
         items = list
         for item in items + outboundMenu.items where item.action != nil {

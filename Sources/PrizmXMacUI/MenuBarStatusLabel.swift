@@ -1,10 +1,8 @@
 import AppKit
-import SwiftUI
-import PrizmXServices
-import PrizmXUIEngine
+import Observation
 
-/// Owns the macOS status item and its AppKit dropdown menu directly, avoiding
-/// SwiftUI `MenuBarExtra` item-array rebuilds and fullscreen Space issues.
+/// Owns the macOS status item and its native AppKit dropdown menu directly,
+/// avoiding SwiftUI `MenuBarExtra` item-array rebuilds.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     private weak var appModel: AppModel?
@@ -15,8 +13,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     nonisolated(unsafe) private var eventObservers: [NSObjectProtocol] = []
     nonisolated(unsafe) private var spaceObserver: NSObjectProtocol?
     private var lastAccessibilityTitle: String?
-    private var temporarilyAccessory = false
-    private var presentationObserver: NSKeyValueObservation?
     private var isTracking = false
 
     init(appModel: AppModel) {
@@ -28,12 +24,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.delegate = self
         rows.install(in: menu)
         rows.refresh()
+        statusItem.menu = menu
 
         if let button = statusItem.button {
             button.imagePosition = .imageOnly
-            button.target = self
-            button.action = #selector(statusItemClicked(_:))
-            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
         }
 
         let center = NotificationCenter.default
@@ -55,29 +49,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.menu.cancelTrackingWithoutAnimation()
+                guard let self, self.isTracking else { return }
+                self.menu.cancelTrackingWithoutAnimation()
             }
         }
 
-        configureMenuPresentation()
-        presentationObserver = NSApp.observe(\.currentSystemPresentationOptions) { [weak self] _, _ in
-            Task { @MainActor in self?.configureMenuPresentation() }
-        }
         observeStatusIcon()
-    }
-
-    // On a normal desktop the status item owns the menu before mouse-down:
-    // AppKit handles highlighting, tracking and Space transitions itself.
-    // Reserve the pre-click activation-policy workaround for fullscreen only.
-    private func configureMenuPresentation() {
-        guard !isTracking, !temporarilyAccessory else { return }
-        if NSApp.currentSystemPresentationOptions.contains(.fullScreen), NSApp.activationPolicy() == .regular {
-            statusItem.menu = nil
-            statusItem.button?.target = self
-            statusItem.button?.action = #selector(statusItemClicked(_:))
-        } else if statusItem.menu !== menu {
-            statusItem.menu = menu
-        }
     }
 
     deinit {
@@ -116,22 +93,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             button.image = asset
         }
 
-        let title = "PrizmX, \(appModel.menuBarSessionState.title(supportsSystemProxy: appModel.capabilities.supportsSystemProxy))"
+        let title = "\(Bundle.main.appDisplayName), \(appModel.menuBarSessionState.title(supportsSystemProxy: appModel.capabilities.supportsSystemProxy))"
         if lastAccessibilityTitle != title {
             lastAccessibilityTitle = title
             button.setAccessibilityLabel(title)
             button.toolTip = title
         }
-    }
-
-    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
-        guard statusItem.menu == nil else { return }
-        if appModel?.menuBarOnly == false, !NSApp.isActive, NSApp.activationPolicy() == .regular {
-            NSApp.setActivationPolicy(.accessory)
-            temporarilyAccessory = true
-        }
-        statusItem.menu = menu
-        sender.performClick(nil)
     }
 
     // MARK: NSMenuDelegate
@@ -160,13 +127,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         tickTimer = nil
         rows.policyMenu.reset()
         appModel?.menuDidClose()
-        if temporarilyAccessory {
-            temporarilyAccessory = false
-            if appModel?.menuBarOnly == false {
-                NSApp.setActivationPolicy(.regular)
-            }
-        }
-        configureMenuPresentation()
     }
 }
 
@@ -248,5 +208,13 @@ enum MenuBarSpeedImage {
 
     private static func width(_ text: String) -> CGFloat {
         (text as NSString).size(withAttributes: [.font: font]).width
+    }
+}
+
+extension Bundle {
+    var appDisplayName: String {
+        (object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? "PrizmX"
     }
 }
