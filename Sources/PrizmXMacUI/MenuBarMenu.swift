@@ -8,7 +8,8 @@ import PrizmXUIEngine
 /// Hosting view that pins its enclosing `NSMenu` window to the originating Space
 /// (while allowing fullscreen Spaces) instead of AppKit's default
 /// `[.canJoinAllSpaces, .stationary]`, preventing Space-switch flicker.
-private final class MenuBarTrafficHostingView<Content: View>: NSHostingView<Content> {
+/// Keep this subclass non-generic: Swift 6.3.3 crashes optimizing its synthesized deinit on x86_64.
+private final class MenuBarTrafficHostingView: NSHostingView<AnyView> {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let window else { return }
@@ -22,7 +23,7 @@ enum MenuBarTrafficItem {
 
     static func make(appModel: AppModel) -> NSMenuItem {
         let item = NSMenuItem()
-        let host = MenuBarTrafficHostingView(rootView: MenuBarTrafficChart().environment(appModel))
+        let host = MenuBarTrafficHostingView(rootView: AnyView(MenuBarTrafficChart().environment(appModel)))
         host.frame.size = NSSize(width: width, height: host.fittingSize.height)
         host.autoresizingMask = [.width]
         item.view = host
