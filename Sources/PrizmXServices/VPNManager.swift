@@ -272,9 +272,24 @@ public final class VPNManager {
         do {
             try await manager.loadFromPreferences()
             applyConfiguredOnDemand(connected: connected, to: manager)
-            try await manager.saveToPreferences()
+            try await savePreferences(manager)
             tunnelManager = manager
         } catch {
+            if Self.isConfigurationStale(error) {
+                // Another process (Xcode Run vs /Applications copy) rewrote
+                // the profile; pick up the latest and retry once.
+                do {
+                    await loadManager()
+                    guard let current = tunnelManager, current.protocolConfiguration != nil else { return }
+                    applyConfiguredOnDemand(connected: connected, to: current)
+                    try await savePreferences(current)
+                    tunnelManager = current
+                    return
+                } catch {
+                    TunnelLog.write(.warn, "on-demand update failed after reload: \(error.localizedDescription)")
+                    return
+                }
+            }
             TunnelLog.write(.warn, "on-demand update failed: \(error.localizedDescription)")
         }
     }
@@ -340,9 +355,17 @@ public final class VPNManager {
         manager.localizedDescription = configuration.localizedDescription
         manager.protocolConfiguration = proto
         manager.isEnabled = true
-        try await manager.saveToPreferences()
-        try await manager.loadFromPreferences()
-        tunnelManager = manager
+        do {
+            try await savePreferences(manager)
+            try await manager.loadFromPreferences()
+            tunnelManager = manager
+        } catch {
+            // Stale / signature-mismatch profiles left by a differently signed
+            // build of the same bundle ID cannot be updated in place.
+            guard Self.shouldRepairTunnelProfile(error) else { throw error }
+            TunnelLog.write(.warn, "vpn configure repairing preferences: \(error.localizedDescription)")
+            try await recreateTunnelPreferences(with: proto)
+        }
         refreshStatus()
     }
 
@@ -552,12 +575,62 @@ public final class VPNManager {
         startingTunnel = true
         defer { startingTunnel = false }
         do {
+            try await connectTunnel(
+                manager: manager,
+                didConfigure: didConfigure,
+                fakeIP: fakeIP,
+                systemProxy: systemProxy,
+                allowLAN: allowLAN,
+                configText: configText,
+                overlay: overlay,
+                allowsProfileRepair: true
+            )
+        } catch is CancellationError {
+            wantsConnection = false
+            startingTunnel = false
+            await syncOnDemandPreferences(connected: false)
+            throw CancellationError()
+        } catch let error as VPNError {
+            wantsConnection = false
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            lastError = error.localizedDescription
+            status = .error
+            await syncOnDemandPreferences(connected: false)
+            TunnelLog.write(.error, "vpn start failed: \(error.localizedDescription)")
+            throw error
+        } catch {
+            wantsConnection = false
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            lastError = error.localizedDescription
+            status = .error
+            await syncOnDemandPreferences(connected: false)
+            TunnelLog.write(.error, "vpn start failed: \(error.localizedDescription)")
+            throw VPNError.startFailed(error.localizedDescription)
+        }
+    }
+
+    /// Saves preferences / starts the tunnel. On a stale profile or extension
+    /// signature mismatch (TestFlight ↔ Development of the same bundle ID),
+    /// rebuilds the NE preferences once and retries.
+    private func connectTunnel(
+        manager: NETunnelProviderManager,
+        didConfigure: Bool,
+        fakeIP: Bool,
+        systemProxy: Bool,
+        allowLAN: Bool,
+        configText: String?,
+        overlay: ProfileOverlay,
+        allowsProfileRepair: Bool
+    ) async throws {
+        do {
             if !didConfigure {
                 try await manager.loadFromPreferences()
             }
             manager.isEnabled = true
             applyConfiguredOnDemand(connected: true, to: manager)
-            try await manager.saveToPreferences()
+            try await savePreferences(manager)
             let session = try await Self.reloadSession(
                 matching: configuration.providerBundleIdentifier
             )
@@ -588,29 +661,84 @@ public final class VPNManager {
             refreshStatus()
             startMetricsLoop()
         } catch is CancellationError {
-            wantsConnection = false
-            startingTunnel = false
-            await syncOnDemandPreferences(connected: false)
             throw CancellationError()
-        } catch let error as VPNError {
-            wantsConnection = false
-            reconnectTask?.cancel()
-            reconnectTask = nil
-            lastError = error.localizedDescription
-            status = .error
-            await syncOnDemandPreferences(connected: false)
-            TunnelLog.write(.error, "vpn start failed: \(error.localizedDescription)")
-            throw error
         } catch {
-            wantsConnection = false
-            reconnectTask?.cancel()
-            reconnectTask = nil
-            lastError = error.localizedDescription
-            status = .error
-            await syncOnDemandPreferences(connected: false)
-            TunnelLog.write(.error, "vpn start failed: \(error.localizedDescription)")
-            throw VPNError.startFailed(error.localizedDescription)
+            guard allowsProfileRepair, Self.shouldRepairTunnelProfile(error) else { throw error }
+            let proto = (tunnelManager ?? manager).protocolConfiguration
+            TunnelLog.write(
+                .warn,
+                "vpn start repairing preferences: \(error.localizedDescription)"
+            )
+            try await recreateTunnelPreferences(with: proto)
+            guard let repaired = tunnelManager else { throw error }
+            try await connectTunnel(
+                manager: repaired,
+                didConfigure: true,
+                fakeIP: fakeIP,
+                systemProxy: systemProxy,
+                allowLAN: allowLAN,
+                configText: configText,
+                overlay: overlay,
+                allowsProfileRepair: false
+            )
         }
+    }
+
+    /// `NEVPNError.configurationStale` / matching localized text.
+    private static func isConfigurationStale(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NEVPNErrorDomain,
+           nsError.code == NEVPNError.configurationStale.rawValue {
+            return true
+        }
+        return nsError.localizedDescription.localizedCaseInsensitiveContains("configuration is stale")
+    }
+
+    /// Stale preferences, or NE refusing the appex because a differently
+    /// signed build of the same bundle ID is still installed.
+    private static func shouldRepairTunnelProfile(_ error: Error) -> Bool {
+        if isConfigurationStale(error) { return true }
+        let text = (error as NSError).localizedDescription.lowercased()
+        return text.contains("internal error")
+            || text.contains("validation of the extension")
+            || text.contains("code failed to satisfy")
+            || text.contains("provider is not signed")
+            || text.contains("plugin") && text.contains("failed")
+    }
+
+    private func savePreferences(_ manager: NETunnelProviderManager) async throws {
+        do {
+            try await manager.saveToPreferences()
+        } catch {
+            guard Self.isConfigurationStale(error) else { throw error }
+            TunnelLog.write(.warn, "vpn preferences stale; reloading before retry")
+            try await manager.loadFromPreferences()
+            try await manager.saveToPreferences()
+        }
+    }
+
+    /// Removes every saved profile for this provider and installs a fresh one
+    /// so NetworkExtension rebakes `DesignatedRequirement` for the running build.
+    private func recreateTunnelPreferences(with protocolConfiguration: NEVPNProtocol?) async throws {
+        let bundleID = configuration.providerBundleIdentifier
+        let existing = try await NETunnelProviderManager.loadAllFromPreferences()
+        for profile in existing {
+            let matches = (profile.protocolConfiguration as? NETunnelProviderProtocol)?
+                .providerBundleIdentifier == bundleID
+            if matches {
+                try await profile.removeFromPreferences()
+            }
+        }
+        let fresh = NETunnelProviderManager()
+        fresh.localizedDescription = configuration.localizedDescription
+        if let protocolConfiguration {
+            fresh.protocolConfiguration = protocolConfiguration
+            fresh.isEnabled = true
+            try await fresh.saveToPreferences()
+            try await fresh.loadFromPreferences()
+        }
+        tunnelManager = fresh
+        refreshStatus()
     }
 
     public func stopVPN() {
@@ -625,8 +753,8 @@ public final class VPNManager {
             if let manager = tunnelManager, manager.isOnDemandEnabled {
                 applyConfiguredOnDemand(connected: false, to: manager)
                 Task { @MainActor [weak self] in
-                    guard let current = self?.tunnelManager else { return }
-                    try? await current.saveToPreferences()
+                    guard let self, let current = self.tunnelManager else { return }
+                    try? await self.savePreferences(current)
                     current.connection.stopVPNTunnel()
                 }
             } else {
